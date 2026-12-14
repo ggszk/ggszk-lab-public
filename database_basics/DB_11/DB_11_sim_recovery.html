@@ -1,0 +1,577 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>障害時回復シミュレータ</title>
+<!--
+  データベースの基礎 第11回 障害時回復（型R・型S）のシミュレータ（たたき台 2026-11-13）
+  単独で動く1ファイル．外部ライブラリなし．
+  URL パラメータ：?s=slide（講義の型S の例）| demo（実演の送金）| random（ランダムな問題）
+                  &embed=1 で見出しを省く（Marp の iframe 埋め込み用）
+                  &undo-order=1 で「UNDO を前から行う（誤った順）」の選択肢を出す（教員用．演習2(3) の答えになるので，
+                  学生向けの公開版では出さない．第11回演習の解説（第12回：A 12/18，B 12/23）で使う）
+-->
+<style>
+:root {
+  --bg: #ffffff; --fg: #2c3e50; --muted: #6b7280;
+  --primary: #3d2b72; --accent: #6a4fbf; --light: #f0ecf9; --border: #d8d2ea;
+  --card: #ffffff; --row: #faf9fd;
+  --undo: #c0392b; --undo-bg: #fdecea;
+  --redo: #1f6fb2; --redo-bg: #e8f1fb;
+  --none: #7b818b; --none-bg: #f0f1f3;
+  --flash: #ffe58a; --danger: #c0392b;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #17151f; --fg: #e6e3ef; --muted: #a09cb0;
+    --primary: #c9b8ff; --accent: #a58cf0; --light: #262236; --border: #3a3550;
+    --card: #1e1b29; --row: #221f2e;
+    --undo: #ff8a75; --undo-bg: #3a2020;
+    --redo: #7db8ff; --redo-bg: #1b2a3c;
+    --none: #9aa0aa; --none-bg: #2a2a30;
+    --flash: #6b5a12; --danger: #ff8a75;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #17151f; --fg: #e6e3ef; --muted: #a09cb0;
+  --primary: #c9b8ff; --accent: #a58cf0; --light: #262236; --border: #3a3550;
+  --card: #1e1b29; --row: #221f2e;
+  --undo: #ff8a75; --undo-bg: #3a2020;
+  --redo: #7db8ff; --redo-bg: #1b2a3c;
+  --none: #9aa0aa; --none-bg: #2a2a30;
+  --flash: #6b5a12; --danger: #ff8a75;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: "Noto Sans JP", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", Meiryo, sans-serif;
+  font-size: 15px; line-height: 1.5;
+}
+.wrap { max-width: 1240px; margin: 0 auto; padding: 10px 16px 16px; }
+header h1 { font-size: 20px; margin: 0 0 6px; color: var(--primary); border-bottom: 2px solid var(--accent); padding-bottom: 4px; }
+header h1 small { font-size: 13px; color: var(--muted); font-weight: normal; margin-left: 8px; }
+.embed header { display: none; }
+
+.bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 8px; }
+.bar .sp { flex: 1; }
+select, button, input { font: inherit; color: inherit; }
+select { padding: 4px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--card); }
+button {
+  padding: 5px 12px; border: 1px solid var(--border); border-radius: 6px;
+  background: var(--card); cursor: pointer; white-space: nowrap;
+}
+button:hover:not(:disabled) { border-color: var(--accent); }
+button:disabled { opacity: .4; cursor: default; }
+button.pri { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: bold; }
+button.danger { color: var(--danger); border-color: var(--danger); font-weight: bold; }
+button.pulse { animation: pulse 1.2s ease-in-out infinite; }
+@keyframes pulse { 50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--danger) 30%, transparent); } }
+button.small { padding: 1px 8px; font-size: 12px; }
+
+.phases { display: flex; gap: 4px; flex-wrap: wrap; margin-bottom: 8px; }
+.phases span { font-size: 13px; padding: 2px 10px; border-radius: 999px; background: var(--light); color: var(--muted); }
+.phases span.on { background: var(--primary); color: var(--bg); font-weight: bold; }
+
+main { display: grid; grid-template-columns: 270px minmax(0, 1fr); gap: 12px; align-items: start; }
+main > section { min-width: 0; }
+#right { display: flex; flex-direction: column; }
+#right > .msg { order: -2; }
+body.ph-crashed #panel { order: -1; }
+@media (max-width: 760px) {
+  main { grid-template-columns: minmax(0, 1fr); }
+  .bar .sp { display: none; }
+  #mem td.val { font-size: 16px; }
+}
+.card { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; margin-bottom: 10px; }
+.card h2 { font-size: 14px; margin: 0 0 6px; color: var(--accent); }
+.card h2 .note { font-weight: normal; color: var(--muted); font-size: 12px; margin-left: 6px; }
+
+.msg {
+  background: var(--light); border-left: 4px solid var(--accent); border-radius: 6px;
+  padding: 8px 12px; margin-bottom: 10px; min-height: 3.2em;
+}
+.msg b { color: var(--primary); }
+
+table { border-collapse: collapse; width: 100%; }
+th, td { border-bottom: 1px solid var(--border); padding: 3px 6px; text-align: left; }
+th { font-size: 12px; color: var(--muted); font-weight: normal; }
+#log td.no { width: 2.4em; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+#log tr.cur td { background: var(--flash); }
+#log tr.cp td { font-weight: bold; color: var(--accent); }
+#log tr.crash td { color: var(--danger); font-weight: bold; border-bottom: none; }
+#log tr.empty td { color: var(--muted); font-size: 13px; }
+#log td.tag { width: 3.6em; text-align: center; }
+
+.tagv { display: inline-block; font-size: 12px; font-weight: bold; padding: 0 6px; border-radius: 4px; }
+.v-UNDO { color: var(--undo); background: var(--undo-bg); }
+.v-REDO { color: var(--redo); background: var(--redo-bg); }
+.v-不要 { color: var(--none); background: var(--none-bg); }
+
+#mem td, #mem th { text-align: center; }
+#mem td.it { font-weight: bold; }
+#mem td.val { font-size: 18px; font-variant-numeric: tabular-nums; }
+#mem td.lost { color: var(--muted); font-size: 13px; }
+#mem td.dirty { outline: 2px dashed var(--accent); outline-offset: -3px; }
+#mem td.flash { animation: flash 1s ease-out; }
+@keyframes flash { from { background: var(--flash); } to { background: transparent; } }
+.ok { color: var(--redo); font-weight: bold; }
+.ng { color: var(--undo); font-weight: bold; }
+
+#tl { width: 100%; height: auto; display: block; }
+#tl text { fill: var(--fg); font-size: 12px; font-family: inherit; }
+#tl .tn { fill: var(--muted); font-size: 10px; text-anchor: middle; }
+#tl .it { font-size: 10px; text-anchor: middle; fill: var(--muted); }
+
+.judge-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 3px 0; border-bottom: 1px dotted var(--border); }
+.judge-row .tx { font-weight: bold; width: 2.5em; }
+.judge-row .why { font-size: 13px; color: var(--muted); }
+.pred { display: flex; gap: 10px; flex-wrap: wrap; margin: 6px 0; }
+.pred input { width: 5em; padding: 2px 4px; border: 1px solid var(--border); border-radius: 4px; background: var(--card); }
+.btns { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.opt { font-size: 13px; margin-top: 6px; display: block; }
+ol.steps { margin: 0; padding-left: 1.6em; }
+ol.steps li { font-variant-numeric: tabular-nums; }
+ol.steps li.done { color: var(--muted); }
+ol.steps li.now { background: var(--flash); }
+ul.help { margin: 0; padding-left: 1.2em; font-size: 14px; }
+</style>
+</head>
+<body>
+<div class="wrap" id="wrap">
+  <header><h1>障害時回復シミュレータ<small>データベースの基礎 第11回（型R・型S）</small></h1></header>
+  <div class="bar">
+    <label>例：
+      <select id="sel">
+        <option value="slide">講義の型S の例</option>
+        <option value="demo">実演（送金）</option>
+        <option value="random">ランダムな問題</option>
+      </select>
+    </label>
+    <button id="bNew" title="ランダムな問題を作り直す">別の問題</button>
+    <span class="sp"></span>
+    <button id="bReset">最初から</button>
+    <button id="bBack">◀ 戻る</button>
+    <button id="bNext" class="pri">次へ ▶</button>
+    <button id="bCrash" class="danger">⚡ 障害発生</button>
+  </div>
+  <div class="phases" id="phases"></div>
+  <main>
+    <section>
+      <div class="card"><h2>ログ<span class="note">安定記憶．障害でも消えない（簡単のため，ログはすぐ安定記憶に書かれるとする）</span></h2><table id="log"></table></div>
+    </section>
+    <section id="right">
+      <div class="msg" id="msg"></div>
+      <div class="card"><h2>データの値</h2><table id="mem"></table></div>
+      <div class="card"><h2>時間図<span class="note">○ 開始　● コミット</span></h2><svg id="tl"></svg></div>
+      <div class="card" id="panel"></div>
+    </section>
+  </main>
+</div>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const SHOW_FWD = new URLSearchParams(location.search).get("undo-order") === "1";
+const Bg = tx => ({ t: "begin", tx });
+const Cm = tx => ({ t: "commit", tx });
+const CP = () => ({ t: "cp" });
+const Up = (tx, item, b, a) => ({ t: "upd", tx, item, b, a });
+
+const PRESETS = {
+  slide: {
+    name: "講義の型S の例",
+    items: ["A", "B", "C"], init: { A: 300, B: 400, C: 100 },
+    log: [Bg("T1"), Up("T1", "A", 300, 200), Up("T1", "B", 400, 500), Cm("T1"),
+          Bg("T2"), Up("T2", "C", 100, 50), CP(), Bg("T3"), Up("T3", "A", 200, 150),
+          Cm("T3"), Up("T2", "B", 500, 550)],
+  },
+  demo: {
+    name: "実演（送金）",
+    items: ["A", "B", "C"], init: { A: 300, B: 400, C: 100 },
+    log: [CP(), Bg("T1"), Up("T1", "A", 300, 200), Up("T1", "B", 400, 500), Cm("T1"),
+          Bg("T2"), Up("T2", "C", 100, 50)],
+  },
+};
+
+const rnd = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
+const pick = arr => arr[Math.floor(Math.random() * arr.length)];
+
+/* ランダムな問題：ロックの規則（コミットまで，他のトランザクションは同じ項目を更新しない）を守ったログを作る．
+   UNDO・REDO・不要がそろい，チェックポイントより前に開始して UNDO か REDO になるもの（引っかけ）を含むものだけ採る */
+function genRandom() {
+  for (let tries = 0; tries < 3000; tries++) {
+    const items = ["X", "Y", "Z"];
+    const init = {}; items.forEach(i => init[i] = rnd(1, 9) * 10);
+    const cur = { ...init }, lock = {}, nUpd = {};
+    const log = []; let active = [], nTx = 0, cpDone = false;
+    const N = rnd(12, 15);
+    while (log.length < N) {
+      const opts = [];
+      if (nTx < 4 && active.length < 3) opts.push("begin", "begin");
+      const writable = [];
+      active.forEach(tx => items.forEach(it => { if (!lock[it] || lock[it] === tx) writable.push([tx, it]); }));
+      if (writable.length) opts.push("upd", "upd", "upd", "upd");
+      const commitable = active.filter(tx => nUpd[tx] > 0);
+      if (commitable.length) opts.push("commit", "commit");
+      if (!cpDone && log.length >= 4 && log.length <= N - 4) opts.push("cp", "cp", "cp");
+      if (!opts.length) break;
+      const o = pick(opts);
+      if (o === "begin") { const tx = "T" + (++nTx); active.push(tx); nUpd[tx] = 0; log.push(Bg(tx)); }
+      else if (o === "upd") {
+        const [tx, it] = pick(writable);
+        let v; do { v = cur[it] + pick([-1, 1]) * rnd(1, 5) * 10; } while (v < 0 || v === cur[it]);
+        log.push(Up(tx, it, cur[it], v)); cur[it] = v; lock[it] = tx; nUpd[tx]++;
+      } else if (o === "commit") {
+        const tx = pick(commitable); log.push(Cm(tx));
+        active = active.filter(t => t !== tx);
+        items.forEach(it => { if (lock[it] === tx) delete lock[it]; });
+      } else { log.push(CP()); cpDone = true; }
+    }
+    if (!cpDone || nTx < 3 || log[log.length - 1].t === "cp") continue;
+    if (Object.values(nUpd).some(n => n === 0)) continue;
+    const an = analyze(log);
+    const kinds = new Set(Object.values(an.v));
+    if (!(kinds.has("UNDO") && kinds.has("REDO") && kinds.has("不要"))) continue;
+    const trap = an.txs.some(tx => an.info[tx].begin < an.cp && an.v[tx] !== "不要");
+    if (!trap) continue;
+    return { name: "ランダムな問題", items, init, log };
+  }
+  return JSON.parse(JSON.stringify(PRESETS.slide));
+}
+
+function recText(r) {
+  switch (r.t) {
+    case "begin": return `${r.tx} 開始`;
+    case "commit": return `${r.tx} コミット`;
+    case "cp": return "チェックポイント";
+    default: return `${r.tx}，${r.item}，${r.b}，${r.a}`;
+  }
+}
+
+/* 型R の規則で判定する（見るのはコミットの位置） */
+function analyze(log) {
+  let cp = -1;
+  log.forEach((r, i) => { if (r.t === "cp") cp = i; });
+  const txs = [], info = {};
+  log.forEach((r, i) => {
+    if (r.t === "begin") { txs.push(r.tx); info[r.tx] = { begin: i, commit: -1, upd: [] }; }
+    else if (r.t === "commit") info[r.tx].commit = i;
+    else if (r.t === "upd") info[r.tx].upd.push(i);
+  });
+  const v = {}, why = {};
+  for (const tx of txs) {
+    const { begin, commit } = info[tx];
+    if (commit < 0) {
+      v[tx] = "UNDO";
+      why[tx] = cp >= 0 && begin < cp ? "コミットしていない（チェックポイントより前に開始していても UNDO）" : "コミットしていない";
+    } else if (commit > cp) {
+      v[tx] = "REDO";
+      why[tx] = cp < 0 ? "コミットした（チェックポイントがないので，最初から REDO）"
+              : begin < cp ? "チェックポイントのあとにコミット（開始が前でも関係ない）"
+              : "チェックポイントのあとにコミット";
+    } else {
+      v[tx] = "不要";
+      why[tx] = "チェックポイントより前にコミット → 更新はディスクに書かれている";
+    }
+  }
+  return { cp, txs, info, v, why };
+}
+
+/* 確かめ：コミットしたトランザクションの更新だけを最初の値に反映する（第10回の型Q） */
+function expected(sc, log) {
+  const an = analyze(log), vals = { ...sc.init };
+  log.forEach(r => { if (r.t === "upd" && an.info[r.tx].commit >= 0) vals[r.item] = r.a; });
+  return vals;
+}
+
+function buildSteps(log, an, forward) {
+  const und = [], red = [];
+  log.forEach((r, i) => {
+    if (r.t !== "upd") return;
+    if (an.v[r.tx] === "UNDO") und.push(i);
+    if (an.v[r.tx] === "REDO" && i > an.cp) red.push(i);
+  });
+  if (!forward) und.reverse();
+  return [...und.map(i => ({ k: "UNDO", i })), ...red.map(i => ({ k: "REDO", i }))];
+}
+
+/* ---------------- 状態 ---------------- */
+let S, hist = [];
+const PHASES = [["run", "① 通常の処理"], ["crashed", "② 障害・判定"], ["recover", "③ 回復"], ["done", "④ 確かめ"]];
+
+function load(key) {
+  const sc = key === "random" ? genRandom() : JSON.parse(JSON.stringify(PRESETS[key]));
+  S = {
+    key, sc, phase: "run", pos: 0,
+    buf: { ...sc.init }, disk: { ...sc.init },
+    guess: {}, pred: {}, checked: false, forward: false,
+    steps: [], rpos: 0, flash: null, cur: -1, diskAtCrash: null,
+    msg: `最初の値は ${fmtVals(sc.init, sc.items)}．「次へ」でログを1つずつ進める．途中のどこでも「⚡ 障害発生」を押せる`,
+  };
+  hist = [];
+  render();
+}
+function loadSc(key, sc) {
+  S = {
+    key, sc, phase: "run", pos: 0, buf: { ...sc.init }, disk: { ...sc.init },
+    guess: {}, pred: {}, checked: false, forward: false, steps: [], rpos: 0, flash: null, cur: -1, diskAtCrash: null,
+    msg: `最初の値は ${fmtVals(sc.init, sc.items)}．「次へ」でログを1つずつ進める．途中のどこでも「⚡ 障害発生」を押せる`,
+  };
+  hist = []; render();
+}
+const fmtVals = (v, items) => items.map(i => `${i} ${v[i]}`).join("，");
+const save = () => hist.push(JSON.parse(JSON.stringify(S)));
+const runLog = () => S.sc.log.slice(0, S.pos);
+
+function stepRun() {
+  if (S.pos >= S.sc.log.length) { crash(); return; }
+  save();
+  const r = S.sc.log[S.pos], n = S.pos + 1;
+  S.flash = null; S.cur = S.pos;
+  if (r.t === "begin") S.msg = `ログ ${n}：<b>${r.tx} が始まった</b>．ログに「${r.tx} 開始」を書く`;
+  else if (r.t === "upd") {
+    S.buf[r.item] = r.a; S.flash = "buf:" + r.item;
+    S.msg = `ログ ${n}：<b>${r.tx} が ${r.item} を ${r.b} から ${r.a} に更新</b>．WAL：先にログ（安定記憶）へ書いてから，バッファの ${r.item} を書き換える．` +
+            `ディスクのデータベースにいつ書かれるかは OS 任せ（点線の枠＝まだディスクに書かれていない．「OS が書く」で書き込める）`;
+  } else if (r.t === "commit") {
+    S.msg = `ログ ${n}：<b>${r.tx} がコミット</b>．ログに「${r.tx} コミット」が書かれた瞬間がコミット．データベースのディスクには，${r.tx} の更新がまだ書かれていないかもしれない`;
+  } else {
+    S.items_flushed = S.sc.items.filter(i => S.disk[i] !== S.buf[i]);
+    S.sc.items.forEach(i => S.disk[i] = S.buf[i]);
+    S.flash = "disk:*";
+    S.msg = `ログ ${n}：<b>チェックポイント</b>．バッファの更新をすべてディスクへ強制的に書き込んだ（<b>コミットしていない更新も</b>）．ログにも記録する`;
+  }
+  S.pos++;
+  if (S.pos === S.sc.log.length) S.msg += "<br>ログの最後まで進んだ．「⚡ 障害発生」（または「次へ」）で停電させる";
+  render();
+}
+
+function osWrite(item) {
+  save();
+  S.disk[item] = S.buf[item]; S.flash = "disk:" + item; S.cur = -1;
+  S.msg = `OS が ${item} をディスクに書いた（DBMS からは，いつ書かれたか分からない）．書かれていても書かれていなくても，回復の結果は同じになる`;
+  render();
+}
+
+function crash() {
+  if (S.pos === 0) return;
+  save();
+  S.phase = "crashed"; S.buf = null; S.flash = null; S.cur = -1;
+  S.diskAtCrash = { ...S.disk };
+  S.msg = `<b>システム障害（停電）</b>．主記憶のバッファは消えた．ディスクのデータベースとログは残っている．` +
+          `ディスクの値は「どこまで書かれたか分からない」状態．ログを見て，各トランザクションに何をするか判定しよう`;
+  render();
+}
+
+function startRecovery() {
+  save();
+  const log = runLog(), an = analyze(log);
+  S.phase = "recover"; S.checked = true;
+  S.steps = buildSteps(log, an, S.forward); S.rpos = 0; S.flash = null; S.cur = -1;
+  const nu = S.steps.filter(s => s.k === "UNDO").length, nr = S.steps.length - nu;
+  S.msg = `DBMS を再起動して回復を始める．` +
+          `まず <b>UNDO</b>（ログを${S.forward ? "<b>前から</b>（誤った順）" : "<b>後ろから</b>"}たどり，更新前の値を書き戻す：${nu}件），` +
+          `次に <b>REDO</b>（${an.cp >= 0 ? "チェックポイントのあとを" : "最初から"}起きた順にたどり，更新後の値を書き込む：${nr}件）`;
+  if (!S.steps.length) finish();
+  render();
+}
+
+function stepRecover() {
+  save();
+  const st = S.steps[S.rpos], r = S.sc.log[st.i];
+  const val = st.k === "UNDO" ? r.b : r.a;
+  const before = S.disk[r.item];
+  S.disk[r.item] = val; S.flash = "disk:" + r.item; S.cur = st.i;
+  S.msg = st.k === "UNDO"
+    ? `<b>UNDO</b>：ログ ${st.i + 1}（${recText(r)}）の<b>更新前の値</b>を書き戻す → ${r.item} ← ${r.b}（${before} だった）`
+    : `<b>REDO</b>：ログ ${st.i + 1}（${recText(r)}）の<b>更新後の値</b>を書き込む → ${r.item} ← ${r.a}（${before} だった）`;
+  S.rpos++;
+  if (S.rpos === S.steps.length) finish();
+  render();
+}
+
+function finish() {
+  S.phase = "done";
+  const log = runLog(), exp = expected(S.sc, log), an = analyze(log);
+  const ok = S.sc.items.every(i => S.disk[i] === exp[i]);
+  const committed = an.txs.filter(tx => an.info[tx].commit >= 0);
+  if (ok) {
+    S.msg = (S.msg ? S.msg + "<br>" : "") +
+      `<b>回復が終わった</b>．コミットした ${committed.join("・") || "（なし）"} の更新<b>だけ</b>を最初の値に反映した値（確かめ）と一致する．` +
+      `障害の時点でディスクに何が書かれていたかに関係なく，同じ結果になる（「最初から」→ 途中で「OS が書く」を押して試せる）`;
+  } else {
+    S.msg = (S.msg ? S.msg + "<br>" : "") +
+      `<b class="ng">確かめと一致しない</b>．UNDO を前から行ったため，同じ項目を2回以上更新していると，あとの更新の「更新前の値」が最後に上書きしてしまう．取り消しは新しい更新から順に（後ろから）行う`;
+  }
+}
+
+function next() {
+  if (S.phase === "run") stepRun();
+  else if (S.phase === "crashed") startRecovery();
+  else if (S.phase === "recover") stepRecover();
+}
+function back() { if (hist.length) { S = hist.pop(); S.flash = null; render(); } }
+
+/* ---------------- 描画 ---------------- */
+function render() {
+  const an = analyze(runLog());
+  const reveal = S.checked || S.phase === "recover" || S.phase === "done";
+
+  document.body.classList.remove("ph-run", "ph-crashed", "ph-recover", "ph-done");
+  document.body.classList.add("ph-" + S.phase);
+  $("phases").innerHTML = PHASES.map(([k, t]) => `<span class="${k === S.phase ? "on" : ""}">${t}</span>`).join("");
+  $("msg").innerHTML = S.msg;
+  $("bBack").disabled = !hist.length;
+  $("bReset").disabled = !hist.length;
+  $("bNext").disabled = S.phase === "done";
+  $("bNext").textContent = S.phase === "crashed" ? "回復を始める ▶" : "次へ ▶";
+  $("bCrash").disabled = S.phase !== "run" || S.pos === 0;
+  $("bCrash").classList.toggle("pulse", S.phase === "run" && S.pos === S.sc.log.length);
+  $("bNew").style.display = S.key === "random" ? "" : "none";
+
+  // ログ
+  let h = `<tr><th>番号</th><th>ログ</th><th></th></tr>`;
+  const log = runLog();
+  if (!log.length) h += `<tr class="empty"><td></td><td colspan="2">（まだ何も書かれていない）</td></tr>`;
+  log.forEach((r, i) => {
+    const cls = [r.t === "cp" ? "cp" : "", i === S.cur ? "cur" : ""].join(" ");
+    const tag = reveal && r.tx ? `<span class="tagv v-${an.v[r.tx]}">${an.v[r.tx]}</span>` : "";
+    h += `<tr class="${cls}"><td class="no">${i + 1}</td><td>${recText(r)}</td><td class="tag">${tag}</td></tr>`;
+  });
+  if (S.phase !== "run") h += `<tr class="crash"><td></td><td colspan="2">⚡ 障害</td></tr>`;
+  $("log").innerHTML = h;
+
+  // データの値
+  const items = S.sc.items, done = S.phase === "done";
+  const exp = done ? expected(S.sc, log) : null;
+  const hasPred = done && items.some(i => S.pred[i] !== undefined && S.pred[i] !== "");
+  let m = `<tr><th></th><th>バッファ（主記憶）</th><th>ディスク（データベース）</th>${S.phase === "run" ? "<th></th>" : ""}` +
+          `${done ? "<th>障害の時点のディスク</th><th>確かめ</th>" : ""}${hasPred ? "<th>あなたの予想</th>" : ""}</tr>`;
+  items.forEach(i => {
+    const dirty = S.phase === "run" && S.buf[i] !== S.disk[i];
+    const fb = S.flash === "buf:" + i ? " flash" : "";
+    const fd = S.flash === "disk:" + i || (S.flash === "disk:*" && (S.items_flushed || []).includes(i)) ? " flash" : "";
+    const bufCell = S.buf ? `<td class="val${fb}${dirty ? " dirty" : ""}">${S.buf[i]}</td>` : `<td class="lost">${S.phase === "crashed" ? "（消えた）" : "—"}</td>`;
+    m += `<tr><td class="it">${i}</td>${bufCell}<td class="val${fd}">${S.disk[i]}</td>`;
+    if (S.phase === "run") m += `<td>${dirty ? `<button class="small" data-os="${i}">OS が書く</button>` : ""}</td>`;
+    if (done) {
+      const ok = S.disk[i] === exp[i];
+      m += `<td class="val">${S.diskAtCrash[i]}</td><td class="val">${exp[i]} <span class="${ok ? "ok" : "ng"}">${ok ? "✓" : "✗"}</span></td>`;
+    }
+    if (hasPred) {
+      const ok = S.pred[i] !== "" && Number(S.pred[i]) === exp[i];
+      m += `<td class="val">${S.pred[i] ?? ""} <span class="${ok ? "ok" : "ng"}">${ok ? "○" : "×"}</span></td>`;
+    }
+    m += `</tr>`;
+  });
+  $("mem").innerHTML = m;
+  $("mem").querySelectorAll("[data-os]").forEach(b => b.onclick = () => osWrite(b.dataset.os));
+
+  renderTL(an, reveal);
+  renderPanel(an, reveal);
+}
+
+function renderTL(an, reveal) {
+  const n = S.sc.log.length, pos = S.pos, crashed = S.phase !== "run";
+  const W = 640, L = 40, R = 14, top = 26, rowH = 26;
+  const H = top + Math.max(an.txs.length, 1) * rowH + 20;
+  const step = (W - L - R) / (n + 1);
+  const x = i => L + (i + 0.5) * step;
+  const crashX = L + (pos + 0.3) * step;
+  const col = tx => reveal ? `var(--${{ UNDO: "undo", REDO: "redo", "不要": "none" }[an.v[tx]]})` : "var(--fg)";
+  let s = "";
+  for (let i = 0; i < pos; i++) s += `<text class="tn" x="${x(i)}" y="10">${i + 1}</text>`;
+  if (an.cp >= 0) {
+    s += `<line x1="${x(an.cp)}" y1="14" x2="${x(an.cp)}" y2="${H - 14}" stroke="var(--accent)" stroke-width="1.5" stroke-dasharray="5 4"/>`;
+    s += `<text x="${x(an.cp)}" y="${H - 2}" text-anchor="middle" style="fill:var(--accent);font-size:11px">チェックポイント</text>`;
+  }
+  if (crashed) {
+    s += `<line x1="${crashX}" y1="14" x2="${crashX}" y2="${H - 14}" stroke="var(--danger)" stroke-width="2"/>`;
+    s += `<text x="${crashX}" y="${H - 2}" text-anchor="middle" style="fill:var(--danger);font-size:11px;font-weight:bold">⚡障害</text>`;
+  }
+  an.txs.forEach((tx, k) => {
+    const y = top + k * rowH + rowH / 2, inf = an.info[tx], c = col(tx);
+    const endX = inf.commit >= 0 ? x(inf.commit) : crashed ? crashX : x(pos - 1) + step * 0.45;
+    s += `<text x="4" y="${y + 4}" style="fill:${c};font-weight:bold">${tx}</text>`;
+    s += `<line x1="${x(inf.begin)}" y1="${y}" x2="${endX}" y2="${y}" stroke="${c}" stroke-width="2.5"/>`;
+    inf.upd.forEach(i => {
+      s += `<line x1="${x(i)}" y1="${y - 5}" x2="${x(i)}" y2="${y + 5}" stroke="${c}" stroke-width="1.5"/>`;
+      s += `<text class="it" x="${x(i)}" y="${y - 7}">${S.sc.log[i].item}</text>`;
+    });
+    s += `<circle cx="${x(inf.begin)}" cy="${y}" r="5" fill="var(--card)" stroke="${c}" stroke-width="2"/>`;
+    if (inf.commit >= 0) s += `<circle cx="${x(inf.commit)}" cy="${y}" r="5.5" fill="${c}"/>`;
+    if (reveal) s += `<text x="${W - 4}" y="${y + 4}" text-anchor="end" style="fill:${c};font-size:11px;font-weight:bold">${an.v[tx]}</text>`;
+  });
+  if (!an.txs.length) s += `<text x="${W / 2}" y="${top + 16}" text-anchor="middle" style="fill:var(--muted)">（まだトランザクションがない）</text>`;
+  const svg = $("tl");
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  svg.innerHTML = s;
+}
+
+function renderPanel(an, reveal) {
+  const p = $("panel");
+  if (S.phase === "run") {
+    p.innerHTML = `<h2>使い方</h2><ul class="help">
+      <li>「次へ」でログを1つずつ進める．更新はまずバッファ（主記憶）に入り，ディスクに書かれるのはチェックポイントか「OS が書く」のとき</li>
+      <li>好きなところで「⚡ 障害発生」を押すと，システム障害（停電）になる</li>
+      <li>障害のあと，各トランザクションを UNDO・REDO・不要のどれにするか判定し，回復後の値を予想してから回復させる</li>
+      <li>「◀ 戻る」で1つ前に戻れる．キーボードの → でも進める</li></ul>`;
+    return;
+  }
+  if (S.phase === "crashed") {
+    let h = `<h2>判定：各トランザクションに何をする？</h2>`;
+    an.txs.forEach(tx => {
+      const g = S.guess[tx] || "";
+      const res = S.checked ? (g === an.v[tx] ? `<span class="ok">○</span>` : `<span class="ng">× 正解は <span class="tagv v-${an.v[tx]}">${an.v[tx]}</span></span>`) : "";
+      h += `<div class="judge-row"><span class="tx">${tx}</span>
+        <select data-g="${tx}"><option value="">選ぶ</option>${["UNDO", "REDO", "不要"].map(o => `<option${o === g ? " selected" : ""}>${o}</option>`).join("")}</select>
+        ${res}${S.checked ? `<span class="why">${an.why[tx]}</span>` : ""}</div>`;
+    });
+    h += `<div style="margin-top:8px;font-size:14px">回復後の値の予想（空欄でもよい）</div><div class="pred">` +
+      S.sc.items.map(i => `<label>${i} <input type="number" step="10" data-p="${i}" value="${S.pred[i] ?? ""}"></label>`).join("") + `</div>`;
+    if (SHOW_FWD) h += `<label class="opt"><input type="checkbox" id="fwd"${S.forward ? " checked" : ""}> UNDO をログの<b>前から</b>行う（誤った順．結果を比べてみよう）</label>`;
+    h += `<div class="btns"><button id="bCheck">答え合わせ</button><button class="pri" id="bGo">回復を始める ▶</button></div>`;
+    p.innerHTML = h;
+    p.querySelectorAll("[data-g]").forEach(s => s.onchange = () => { S.guess[s.dataset.g] = s.value; });
+    p.querySelectorAll("[data-p]").forEach(s => s.oninput = () => { S.pred[s.dataset.p] = s.value; });
+    if (SHOW_FWD) $("fwd").onchange = e => { S.forward = e.target.checked; };
+    $("bCheck").onclick = () => { S.checked = true; render(); };
+    $("bGo").onclick = startRecovery;
+    return;
+  }
+  // 回復中・確かめ：回復の手順の一覧
+  let h = `<h2>回復の手順</h2>`;
+  if (!S.steps.length) h += `<div>UNDO も REDO も要らない</div>`;
+  else {
+    h += `<ol class="steps">` + S.steps.map((st, k) => {
+      const r = S.sc.log[st.i], val = st.k === "UNDO" ? r.b : r.a;
+      const cls = k < S.rpos ? "done" : k === S.rpos && S.phase === "recover" ? "now" : "";
+      return `<li class="${cls}"><span class="tagv v-${st.k}">${st.k}</span> ログ ${st.i + 1}（${recText(r)}）→ ${r.item} ← ${val}</li>`;
+    }).join("") + `</ol>`;
+  }
+  h += `<div style="margin-top:6px;font-size:13px;color:var(--muted)">判定：` +
+       an.txs.map(tx => `${tx} <span class="tagv v-${an.v[tx]}">${an.v[tx]}</span>`).join("　") + `</div>`;
+  p.innerHTML = h;
+}
+
+/* ---------------- 起動 ---------------- */
+const params = new URLSearchParams(location.search);
+if (params.get("embed") === "1") document.body.classList.add("embed");
+const start = ["slide", "demo", "random"].includes(params.get("s")) ? params.get("s") : "slide";
+$("sel").value = start;
+$("sel").onchange = e => load(e.target.value);
+$("bNew").onclick = () => load("random");
+$("bReset").onclick = () => loadSc(S.key, S.sc);
+$("bBack").onclick = back;
+$("bNext").onclick = next;
+$("bCrash").onclick = crash;
+document.addEventListener("keydown", e => {
+  if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
+  if (e.key === "ArrowRight") { e.preventDefault(); if (!$("bNext").disabled) next(); }
+  if (e.key === "ArrowLeft") { e.preventDefault(); back(); }
+});
+load(start);
+</script>
+</body>
+</html>
