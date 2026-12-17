@@ -1,0 +1,1484 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>同時実行制御シミュレータ</title>
+<!--
+  データベースの基礎 第12回（型T・型U）・第13回（型V・型W・型X）同時実行制御のシミュレータ（2026-11-14）
+  単独で動く1ファイル．外部ライブラリなし．見た目と操作は第11回の障害時回復シミュレータにそろえる．
+  URL パラメータ：?s=ex1 | ex1s | ex2 | ex3 | ex4（第12回スライドの例）| ex5 | ex6 | ex6b | ex7 | ex8（第13回スライド・ポイント資料の例）
+                  | rT | rU | rX | rV | rW（ランダムな問題）
+                  &embed=1 で見出しを省く（Marp の iframe 埋め込み用）
+  公開：講義と同時（improvement/シミュレータ方針.md）．任意のスケジュールは入力できない（例題とランダムな問題だけ）．
+  ランダムな問題は，演習・小テスト・ポイント資料・スライドと同じ並び（BAN_*）と同じ値の組（banT）を出さない
+-->
+<style>
+:root {
+  --bg: #ffffff; --fg: #2c3e50; --muted: #6b7280;
+  --primary: #3d2b72; --accent: #6a4fbf; --light: #f0ecf9; --border: #d8d2ea;
+  --card: #ffffff; --row: #faf9fd;
+  --bad: #c0392b; --bad-bg: #fdecea;
+  --good: #1e7d4f; --good-bg: #e6f4ec;
+  --g: #1e7d4f; --g-bg: #e6f4ec;
+  --s: #b45309; --s-bg: #fdf0e1;
+  --d1: #1f6fb2; --d1-bg: #e8f1fb;
+  --d2: #c0392b; --d2-bg: #fdecea;
+  --flash: #ffe58a; --danger: #c0392b;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #17151f; --fg: #e6e3ef; --muted: #a09cb0;
+    --primary: #c9b8ff; --accent: #a58cf0; --light: #262236; --border: #3a3550;
+    --card: #1e1b29; --row: #221f2e;
+    --bad: #ff8a75; --bad-bg: #3a2020;
+    --good: #6fd39f; --good-bg: #1a3227;
+    --g: #6fd39f; --g-bg: #1a3227;
+    --s: #f0b46b; --s-bg: #3a2a14;
+    --d1: #7db8ff; --d1-bg: #1b2a3c;
+    --d2: #ff8a75; --d2-bg: #3a2020;
+    --flash: #6b5a12; --danger: #ff8a75;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #17151f; --fg: #e6e3ef; --muted: #a09cb0;
+  --primary: #c9b8ff; --accent: #a58cf0; --light: #262236; --border: #3a3550;
+  --card: #1e1b29; --row: #221f2e;
+  --bad: #ff8a75; --bad-bg: #3a2020;
+  --good: #6fd39f; --good-bg: #1a3227;
+  --g: #6fd39f; --g-bg: #1a3227;
+  --s: #f0b46b; --s-bg: #3a2a14;
+  --d1: #7db8ff; --d1-bg: #1b2a3c;
+  --d2: #ff8a75; --d2-bg: #3a2020;
+  --flash: #6b5a12; --danger: #ff8a75;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: "Noto Sans JP", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", Meiryo, sans-serif;
+  font-size: 15px; line-height: 1.5;
+}
+.wrap { max-width: 1240px; margin: 0 auto; padding: 10px 16px 16px; }
+header h1 { font-size: 20px; margin: 0 0 6px; color: var(--primary); border-bottom: 2px solid var(--accent); padding-bottom: 4px; }
+header h1 small { font-size: 13px; color: var(--muted); font-weight: normal; margin-left: 8px; }
+.embed header { display: none; }
+
+.bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 8px; }
+.bar .sp { flex: 1; }
+select, button, input { font: inherit; color: inherit; }
+select { padding: 4px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--card); max-width: 100%; }
+button {
+  padding: 5px 12px; border: 1px solid var(--border); border-radius: 6px;
+  background: var(--card); cursor: pointer; white-space: nowrap;
+}
+button:hover:not(:disabled) { border-color: var(--accent); }
+button:disabled { opacity: .4; cursor: default; }
+button.pri { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: bold; }
+button.danger { color: var(--danger); border-color: var(--danger); font-weight: bold; }
+button.pulse { animation: pulse 1.2s ease-in-out infinite; }
+@keyframes pulse { 50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--danger) 30%, transparent); } }
+button.on { border-color: var(--accent); background: var(--light); font-weight: bold; }
+button.small { padding: 1px 8px; font-size: 12px; }
+
+.phases { display: flex; gap: 4px; flex-wrap: wrap; margin-bottom: 8px; }
+.phases span { font-size: 13px; padding: 2px 10px; border-radius: 999px; background: var(--light); color: var(--muted); }
+.phases span.on { background: var(--primary); color: var(--bg); font-weight: bold; }
+
+main { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 12px; align-items: start; }
+main > section { min-width: 0; }
+@media (max-width: 860px) {
+  main { grid-template-columns: minmax(0, 1fr); }
+  .bar .sp { display: none; }
+}
+.card { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; margin-bottom: 10px; }
+.card h2 { font-size: 14px; margin: 0 0 6px; color: var(--accent); }
+.card h2 .note { font-weight: normal; color: var(--muted); font-size: 12px; margin-left: 6px; }
+.card h3 { font-size: 13px; margin: 10px 0 4px; color: var(--primary); }
+
+.msg {
+  background: var(--light); border-left: 4px solid var(--accent); border-radius: 6px;
+  padding: 8px 12px; margin-bottom: 10px; min-height: 3.2em;
+}
+.msg b { color: var(--primary); }
+.def { display: block; font-size: 13px; color: var(--muted); margin-top: 2px; }
+
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; }
+th, td { border-bottom: 1px solid var(--border); padding: 3px 6px; text-align: left; }
+th { font-size: 12px; color: var(--muted); font-weight: normal; }
+#sched td { font-size: 14px; vertical-align: top; }
+#sched td.no { width: 2.4em; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+#sched td.op { min-width: 7.5em; }
+#sched td.v { text-align: center; width: 3.2em; font-variant-numeric: tabular-nums; }
+#sched td.v.chg { font-weight: bold; color: var(--accent); }
+#sched td.res { font-size: 13px; min-width: 6em; }
+#sched tr.fut td { color: var(--muted); }
+#sched tr.fut td.op { opacity: .6; }
+#sched tr.cur td { background: var(--flash); }
+#sched td.op.ph-g { box-shadow: inset 4px 0 0 var(--g); background: var(--g-bg); }
+#sched td.op.ph-s { box-shadow: inset 4px 0 0 var(--s); background: var(--s-bg); }
+#sched td.op.hl { outline: 2px solid var(--accent); outline-offset: -2px; }
+#sched td.op.cf1 { box-shadow: inset 4px 0 0 var(--d1); }
+#sched td.op.cf2 { box-shadow: inset 4px 0 0 var(--d2); }
+#sched td.op.cf12 { box-shadow: inset 4px 0 0 var(--d1), inset 8px 0 0 var(--d2); }
+.loc { color: var(--muted); font-size: 12px; white-space: nowrap; }
+@media (max-width: 480px) {
+  #sched td.op { min-width: 5.5em; }
+  #sched td.res { min-width: 4.5em; }
+  #sched td.res .loc { white-space: normal; }
+  #sched td.v { width: 2.6em; padding: 3px 3px; }
+}
+.hint { font-size: 13px; color: var(--muted); margin-top: 6px; }
+
+.chip { display: inline-block; font-size: 12px; font-weight: bold; padding: 0 6px; border-radius: 4px; margin: 1px 2px 1px 0; white-space: nowrap; }
+.c-anom { color: var(--bad); background: var(--bad-bg); }
+.c-ok { color: var(--good); background: var(--good-bg); }
+.c-wait { color: var(--s); background: var(--s-bg); }
+.c-dl { color: #fff; background: var(--danger); }
+.c-g { color: var(--g); background: var(--g-bg); }
+.c-s { color: var(--s); background: var(--s-bg); }
+.c-d1 { color: var(--d1); background: var(--d1-bg); }
+.c-d2 { color: var(--d2); background: var(--d2-bg); }
+.c-mut { color: var(--muted); background: var(--light); }
+
+#vals td, #vals th { text-align: center; }
+#vals td.lb { text-align: left; white-space: nowrap; }
+#vals td.val { font-size: 18px; font-variant-numeric: tabular-nums; }
+#vals tr.db td { font-weight: bold; }
+#vals td.st { font-size: 12px; color: var(--muted); }
+#vals td.flash { animation: flash 1.2s ease-out; }
+@keyframes flash { from { background: var(--flash); } to { background: transparent; } }
+
+.lockgrid { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-start; }
+.lockgrid > div { flex: 1 1 220px; min-width: 0; }
+.lockgrid th { white-space: nowrap; }
+#wfg { width: 100%; max-width: 300px; height: auto; display: block; }
+#wfg text { font-family: inherit; }
+table.mx td, table.mx th { text-align: center; font-size: 12px; padding: 2px 4px; }
+table.mx td.hit { background: var(--flash); font-weight: bold; }
+table.mx th.hit { color: var(--fg); font-weight: bold; }
+
+.tabs { display: inline-flex; gap: 4px; flex-wrap: wrap; margin-left: 6px; vertical-align: middle; }
+.ok { color: var(--good); font-weight: bold; }
+.ng { color: var(--bad); font-weight: bold; }
+.form { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 4px 0; }
+.form input[type=number] { width: 5em; padding: 2px 4px; border: 1px solid var(--border); border-radius: 4px; background: var(--card); }
+.pairs { display: flex; gap: 2px 12px; flex-wrap: wrap; margin: 2px 0 6px; font-variant-numeric: tabular-nums; }
+.pairs label { white-space: nowrap; font-size: 14px; }
+.btns { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.res { margin-top: 6px; font-size: 14px; }
+ul.help, ul.list { margin: 0; padding-left: 1.2em; font-size: 14px; }
+ul.list li.hlable { cursor: pointer; }
+ul.list li.hlable:hover, ul.list li.hlon { background: var(--light); }
+table.cmp td, table.cmp th { text-align: center; font-variant-numeric: tabular-nums; }
+table.cmp td.lb { text-align: left; white-space: nowrap; }
+table.cmp tr.same td { background: var(--good-bg); }
+.expr { font-size: 12px; color: var(--muted); display: block; }
+</style>
+</head>
+<body>
+<div class="wrap" id="wrap">
+  <header><h1>同時実行制御シミュレータ<small>データベースの基礎 第12・13回（型T・U・V・W・X）</small></h1></header>
+  <div class="bar">
+    <label>例：
+      <select id="sel">
+        <optgroup label="第12回 異状と直列化可能性">
+          <option value="ex1">例1 引き出し（交互に実行）</option>
+          <option value="ex1s">例1 引き出し（直列：T1→T2）</option>
+          <option value="ex2">例2 仕送りの取り消し</option>
+          <option value="ex3">例3 座席予約</option>
+          <option value="ex4">直列化可能な例（X＝1，Y＝4）</option>
+        </optgroup>
+        <optgroup label="第13回 ロック">
+          <option value="ex5">ロックで更新の喪失を防ぐ</option>
+          <option value="ex6">すぐアンロックすると</option>
+          <option value="ex6b">2相ロックにすると</option>
+          <option value="ex7">デッドロック（送金）</option>
+          <option value="ex8">型W の例（ポイント資料）</option>
+        </optgroup>
+        <optgroup label="ランダムな問題">
+          <option value="rT">型T：実行して直列化可能か</option>
+          <option value="rU">型U：異状の判定</option>
+          <option value="rX">型X：相反する操作</option>
+          <option value="rV">型V：2相ロックに従うか</option>
+          <option value="rW">型W：ロックの許可・待ち</option>
+        </optgroup>
+      </select>
+    </label>
+    <button id="bNew" title="ランダムな問題を作り直す">別の問題</button>
+    <span class="sp"></span>
+    <button id="bReset">最初から</button>
+    <button id="bBack">◀ 戻る</button>
+    <button id="bNext" class="pri">次へ ▶</button>
+    <button id="bEnd">最後まで ▶▶</button>
+  </div>
+  <div class="phases" id="phases"></div>
+  <main>
+    <section>
+      <div class="card"><h2 id="schedTitle">スケジュール</h2><div class="scroll"><table id="sched"></table></div><div class="hint" id="legend"></div></div>
+    </section>
+    <section id="right">
+      <div class="msg" id="msg"></div>
+      <div class="card" id="quiz" style="display:none"></div>
+      <div class="card" id="vals" style="display:none"></div>
+      <div class="card" id="lockc" style="display:none"></div>
+      <div class="card" id="view" style="display:none"></div>
+    </section>
+  </main>
+</div>
+<script>
+"use strict";
+/* ================= 規則（DOM を使わない部分．node で確かめる） ================= */
+
+const TXS = ["T1", "T2"];
+const other = tx => tx === "T1" ? "T2" : "T1";
+const SYM = { "+": "＋", "-": "−", "*": "×" };
+const R = (tx, it) => ({ tx, t: "r", it });
+const W = (tx, it, op, k) => ({ tx, t: "w", it, f: op ? [op, k] : null });
+const C = tx => ({ tx, t: "c" });
+const RB = tx => ({ tx, t: "a" });
+const AB = tx => ({ tx, t: "abort" });
+const SL = (tx, it) => ({ tx, t: "sl", it });
+const XL = (tx, it) => ({ tx, t: "xl", it });
+const UL = (tx, it) => ({ tx, t: "ul", it });
+const LK = (tx, it) => ({ tx, t: "lk", it });
+const NOTE = (tx, text) => ({ tx, t: "note", text });
+const isLock = o => o.t === "sl" || o.t === "xl" || o.t === "lk";
+const isRW = o => o.t === "r" || o.t === "w";
+const MODE = { sl: "S", xl: "X", lk: "X" };
+const MODE_NAME = { S: "共有ロック", X: "専有ロック" };
+const MODE_SHORT = { S: "共有", X: "専有" };
+const calc = (v, f) => f[0] === "+" ? v + f[1] : f[0] === "-" ? v - f[1] : v * f[1];
+
+const ANOM_DEF = {
+  "更新の喪失": "2つのトランザクションが同じ項目を読み，それぞれ書く．後から書いたほうが，前の更新を上書きして消してしまう",
+  "汚読": "まだコミットしていないトランザクションが書いた値を，別のトランザクションが読んでしまう",
+  "反復不可能な読み": "1つのトランザクションが同じ項目を2回読む間に，別のトランザクションがその項目を書き換え，1回目と2回目で値が違う",
+};
+
+function opText(o) {
+  switch (o.t) {
+    case "r": return `read(${o.it})`;
+    case "w": return o.f ? `${o.it} ← ${o.it}${SYM[o.f[0]]}${o.f[1]}，write(${o.it})` : `write(${o.it})`;
+    case "c": return "COMMIT";
+    case "a": return "ROLLBACK";
+    case "abort": return "アボート（DBMS）";
+    case "sl": return `slock(${o.it})`;
+    case "xl": return `xlock(${o.it})`;
+    case "ul": return `unlock(${o.it})`;
+    case "lk": return `lock(${o.it})`;
+    case "note": return o.text;
+  }
+  return "";
+}
+
+/* 並びの短い書き方（禁止リスト用）："1rX 2wX 1c 1a 1sA 1xA 1uA 1lA" → 操作の列 */
+function P(s) {
+  return s.trim().split(/\s+/).map(tok => {
+    const tx = "T" + tok[0], t = tok[1], it = tok.slice(2) || undefined;
+    const map = { r: "r", w: "w", c: "c", a: "a", s: "sl", x: "xl", u: "ul", l: "lk" };
+    const o = { tx, t: map[t] };
+    if (it) o.it = it;
+    if (o.t === "w") o.f = null;
+    return o;
+  });
+}
+
+/* 両立性行列：他のトランザクションが持っているロック（others）と，要求（req）が両立するか．両立するのは共有と共有だけ */
+const compatible = (req, others) => others.every(m => req === "S" && m === "S");
+
+/* 待ちグラフの矢印：Ti が Tj のロックを待つとき Ti → Tj */
+function waitEdges(st) {
+  const E = [];
+  TXS.forEach(t => {
+    const w = st.waiting[t];
+    if (!w) return;
+    Object.entries(st.locks[w.it] || {}).forEach(([h, m]) => {
+      if (h !== t && !(w.mode === "S" && m === "S")) E.push({ from: t, to: h, it: w.it });
+    });
+  });
+  return E;
+}
+/* 閉路（輪）があるか：深さ優先探索 */
+function findCycle(E) {
+  const adj = {};
+  E.forEach(e => (adj[e.from] = adj[e.from] || []).push(e.to));
+  const color = {}, stack = [];
+  let found = null;
+  const dfs = v => {
+    color[v] = 1; stack.push(v);
+    for (const u of adj[v] || []) {
+      if (found) return;
+      if (color[u] === 1) { found = stack.slice(stack.indexOf(u)).concat(u); return; }
+      if (!color[u]) dfs(u);
+    }
+    color[v] = 2; stack.pop();
+  };
+  Object.keys(adj).forEach(v => { if (!color[v] && !found) dfs(v); });
+  return found;
+}
+
+const snap = st => JSON.parse(JSON.stringify({ db: st.db, local: st.local, status: st.status, locks: st.locks, waiting: st.waiting }));
+
+/* スケジュールを先頭から実行する．trace[k]＝k 個実行したあとの状態，ev[k]＝k 番目（0 始まり）の操作で起きたこと */
+function simulate(sc, ops) {
+  const items = sc.items || [];
+  const st = {
+    db: { ...(sc.init || {}) }, local: { T1: {}, T2: {} }, status: { T1: "", T2: "" },
+    locks: {}, waiting: { T1: null, T2: null }, undo: { T1: [], T2: [] },
+    lastRead: { T1: {}, T2: {} }, writes: [], dirty: [],
+  };
+  items.forEach(it => { st.locks[it] = {}; });
+  const trace = [snap(st)], ev = [], grantedAt = {};
+  let ambiguous = false;
+
+  const release = (tx, e) => {
+    Object.keys(st.locks).forEach(it => { if (st.locks[it][tx]) { e.released.push(it); delete st.locks[it][tx]; } });
+  };
+  const grantPass = (k, e) => {
+    TXS.filter(t => st.waiting[t]).sort((a, b) => st.waiting[a].k - st.waiting[b].k).forEach(t => {
+      const w = st.waiting[t];
+      const others = Object.entries(st.locks[w.it]).filter(([h]) => h !== t).map(([, m]) => m);
+      if (compatible(w.mode, others)) {
+        const own = st.locks[w.it][t];
+        st.locks[w.it][t] = own === "X" || w.mode === "X" ? "X" : "S";
+        st.waiting[t] = null;
+        e.grants.push({ tx: t, k: w.k, it: w.it, mode: w.mode });
+        grantedAt[w.k] = k;
+      }
+    });
+  };
+
+  ops.forEach((o, k) => {
+    const e = { k, o, changed: [], grants: [], released: [] };
+    const tx = o.tx, ot = other(tx);
+    if (o.t !== "abort" && st.waiting[tx]) e.err = `${tx} は待っているので，この操作には進めない`;
+    if (o.t !== "abort" && (st.status[tx] === "アボート" || st.status[tx] === "ROLLBACK")) {
+      st.status[tx] = "やり直し"; st.local[tx] = {}; st.lastRead[tx] = {}; e.retry = true;
+    }
+    if (!st.status[tx]) st.status[tx] = "実行中";
+    switch (o.t) {
+      case "r": {
+        const v = st.db[o.it], prev = st.lastRead[tx][o.it];
+        st.local[tx][o.it] = v; st.lastRead[tx][o.it] = { k, v };
+        e.val = v; e.changed.push(tx + ":" + o.it);
+        if (v === undefined) break;
+        const ow = st.writes.filter(w => w.alive && w.tx === ot && w.it === o.it);
+        const open = ow.length && st.status[ot] !== "コミット";
+        if (open) {
+          // コミットしていない値を読んだ．汚読と判定するのは，書いた側が ROLLBACK したとき（起きる並び：write → read → ROLLBACK）
+          st.dirty.push({ k, reader: tx, writer: ot, it: o.it, wk: ow[ow.length - 1].k, v });
+        } else if (prev) {
+          const ww = ow.find(w => w.k > prev.k);
+          if (ww && v !== prev.v) e.anom = { kind: "反復不可能な読み", writer: ot, first: prev.k, wk: ww.k, it: o.it, v1: prev.v, v2: v };
+        }
+        break;
+      }
+      case "w": {
+        const before = st.db[o.it];
+        e.before = before;
+        if (o.f) {
+          const base = st.local[tx][o.it];
+          const nv = calc(base, o.f);
+          e.base = base; e.val = nv;
+          const basis = st.lastRead[tx][o.it];
+          if (basis) {
+            const lost = st.writes.find(w => w.alive && w.tx === ot && w.it === o.it && w.k > basis.k);
+            if (lost) e.anom = { kind: "更新の喪失", lostTx: ot, lk: lost.k, rk: basis.k, it: o.it };
+          }
+          if (st.dirty.some(d => d.reader === tx && d.it === o.it)) ambiguous = true;   // 汚読した値で書く（問題にはしない）
+          st.db[o.it] = nv; st.local[tx][o.it] = nv;
+          e.changed.push(tx + ":" + o.it, "db:" + o.it);
+        }
+        st.undo[tx].push({ it: o.it, before });
+        st.writes.push({ k, tx, it: o.it, alive: true });
+        break;
+      }
+      case "c": {
+        st.status[tx] = "コミット"; st.undo[tx] = [];
+        if (st.dirty.some(d => d.writer === tx)) ambiguous = true;   // 汚読された側がコミット（起きる並びと違う）
+        release(tx, e); grantPass(k, e);
+        break;
+      }
+      case "a": case "abort": {
+        e.restored = [];
+        st.undo[tx].slice().reverse().forEach(u => {
+          e.restored.push({ it: u.it, from: st.db[u.it], to: u.before });
+          if (u.before !== undefined) { st.db[u.it] = u.before; e.changed.push("db:" + u.it); }
+        });
+        st.writes.forEach(x => {
+          if (x.tx !== tx || !x.alive) return;
+          if (st.writes.some(y => y.alive && y.tx !== tx && y.it === x.it && y.k > x.k)) ambiguous = true;
+          x.alive = false;
+        });
+        e.victims = st.dirty.filter(d => d.writer === tx);
+        if (e.victims.length) { const d = e.victims[0]; e.anom = { kind: "汚読", writer: tx, reader: d.reader, wk: d.wk, rk: d.k, it: d.it, v: d.v }; }
+        st.writes.filter(x => x.tx === tx && x.alive).forEach(x => { x.alive = false; });
+        st.undo[tx] = []; st.local[tx] = {};
+        st.status[tx] = o.t === "a" ? "ROLLBACK" : "アボート";
+        st.waiting[tx] = null;
+        release(tx, e); grantPass(k, e);
+        break;
+      }
+      case "sl": case "xl": case "lk": {
+        const mode = MODE[o.t];
+        const holders = Object.entries(st.locks[o.it]).filter(([h]) => h !== tx);
+        const own = st.locks[o.it][tx];
+        e.lock = { mode, holders: holders.map(([h, m]) => ({ tx: h, mode: m })), own };
+        if (compatible(mode, holders.map(([, m]) => m))) {
+          st.locks[o.it][tx] = own === "X" || mode === "X" ? "X" : "S";
+          e.lock.res = "許可";
+        } else {
+          st.waiting[tx] = { it: o.it, mode, k };
+          e.lock.res = "待ち";
+        }
+        break;
+      }
+      case "ul": {
+        if (st.locks[o.it][tx]) { delete st.locks[o.it][tx]; e.released.push(o.it); }
+        grantPass(k, e);
+        break;
+      }
+    }
+    const E = waitEdges(st);
+    e.edges = E; e.cycle = findCycle(E); e.deadlock = !!e.cycle;
+    ev.push(e);
+    trace.push(snap(st));
+  });
+  const anomalies = ev.filter(e => e.anom).map(e => ({ k: e.anom.kind === "汚読" ? e.anom.rk : e.k, at: e.k, ...e.anom }));
+  return { trace, ev, grantedAt, anomalies, ambiguous };
+}
+
+/* read・write・COMMIT・ROLLBACK の並び seq を実行する．値 db と，その計算の式を2通り作る：
+   ex は与えられた最初の値から（(1＋2)×10），sx は最初の値を文字にして（(x＋2)×10）．
+   lin は sx を a×x＋b の形にしたもの [a, b]（式が同じかの判定に使う．足す・引く・掛けるだけなので1次式） */
+function runSeq(sc, seq) {
+  const db = { ...sc.init }, ex = {}, sx = {}, lin = {};
+  const loc = { T1: {}, T2: {} }, lex = { T1: {}, T2: {} }, lsx = { T1: {}, T2: {} }, llin = { T1: {}, T2: {} }, undo = { T1: [], T2: [] };
+  sc.items.forEach(i => { ex[i] = String(sc.init[i]); sx[i] = i.toLowerCase(); lin[i] = [1, 0]; });
+  const comb = (e, f) => (f[0] === "*" && /[＋−]/.test(e) ? `(${e})` : e) + SYM[f[0]] + f[1];
+  const linF = (l, f) => f[0] === "+" ? [l[0], l[1] + f[1]] : f[0] === "-" ? [l[0], l[1] - f[1]] : [l[0] * f[1], l[1] * f[1]];
+  seq.forEach(o => {
+    if (o.t === "r") { loc[o.tx][o.it] = db[o.it]; lex[o.tx][o.it] = ex[o.it]; lsx[o.tx][o.it] = sx[o.it]; llin[o.tx][o.it] = lin[o.it]; }
+    else if (o.t === "w" && o.f) {
+      undo[o.tx].push([o.it, db[o.it], ex[o.it], sx[o.it], lin[o.it]]);
+      const v = calc(loc[o.tx][o.it], o.f), e = comb(lex[o.tx][o.it], o.f), se = comb(lsx[o.tx][o.it], o.f), l = linF(llin[o.tx][o.it], o.f);
+      db[o.it] = v; ex[o.it] = e; sx[o.it] = se; lin[o.it] = l;
+      loc[o.tx][o.it] = v; lex[o.tx][o.it] = e; lsx[o.tx][o.it] = se; llin[o.tx][o.it] = l;
+    } else if (o.t === "a") {
+      undo[o.tx].reverse().forEach(([it, v, e, se, l]) => { db[it] = v; ex[it] = e; sx[it] = se; lin[it] = l; });
+      undo[o.tx] = [];
+    }
+  });
+  return { db, ex, sx, lin };
+}
+const tSeq = ops => ops.filter(o => isRW(o) || o.t === "c" || o.t === "a");
+/* 直列スケジュール：order の順に，各トランザクションの read・write・COMMIT・ROLLBACK を並べて実行する */
+const serialRun = (sc, ops, order) => runSeq(sc, order.flatMap(tx => tSeq(ops).filter(o => o.tx === tx)));
+const sameVals = (a, b, items) => items.every(i => a[i] === b[i]);
+const sameLin = (a, b, items) => items.every(i => a[i][0] === b[i][0] && a[i][1] === b[i][1]);
+
+/* 型T の判定．等価＝どんな最初の値でも最後の値がすべて同じ．
+   ① 与えられた値で直列スケジュールと比べる（違えば等価でない）② 同じなら，最初の値を x，y にした式でも比べる */
+function judgeT(sc, ops) {
+  const sim = simulate(sc, ops);
+  const fin = sim.trace[sim.trace.length - 1].db;
+  const sS = runSeq(sc, tSeq(ops));
+  const s12 = serialRun(sc, ops, ["T1", "T2"]), s21 = serialRun(sc, ops, ["T2", "T1"]);
+  const eq12 = sameVals(fin, s12.db, sc.items), eq21 = sameVals(fin, s21.db, sc.items);
+  const sym12 = eq12 && sameLin(sS.lin, s12.lin, sc.items), sym21 = eq21 && sameLin(sS.lin, s21.lin, sc.items);
+  const order = sym12 && !sym21 ? "T1→T2" : sym21 && !sym12 ? "T2→T1" : sym12 && sym21 ? "両方" : "";
+  return { fin, sS, s12, s21, eq12, eq21, sym12, sym21, ser: sym12 || sym21, order };
+}
+/* 直列スケジュールそのものか（read・write の並びで，一方がすべて終わってから他方） */
+function serialOrderOf(ops) {
+  const rw = ops.filter(o => isRW(o) || o.t === "c" || o.t === "a");
+  if (!rw.length) return null;
+  const first = rw[0].tx, sw = rw.findIndex(o => o.tx !== first);
+  if (sw < 0) return first === "T1" ? "T1→T2" : "T2→T1";
+  return rw.slice(sw).every(o => o.tx !== first) ? (first === "T1" ? "T1→T2" : "T2→T1") : null;
+}
+
+/* 相反する操作：異なるトランザクションの，同じ項目への操作で，少なくとも一方が write．番号は 1 始まり */
+function conflicts(ops) {
+  const res = [];
+  ops.forEach((a, i) => {
+    if (!isRW(a)) return;
+    for (let j = i + 1; j < ops.length; j++) {
+      const b = ops[j];
+      if (!isRW(b) || b.tx === a.tx || b.it !== a.it) continue;
+      if (a.t === "w" || b.t === "w") res.push({ i: i + 1, j: j + 1, it: a.it, from: a.tx, to: b.tx });
+    }
+  });
+  return res;
+}
+function conflictJudge(cf) {
+  const d = new Set(cf.map(c => c.from + "→" + c.to));
+  if (!d.size) return { ok: true, order: null };
+  if (d.size === 1) return { ok: true, order: [...d][0] };
+  return { ok: false, order: null };
+}
+/* read どうしの組（相反しない．引っかけの説明用） */
+function readPairs(ops) {
+  const res = [];
+  ops.forEach((a, i) => {
+    for (let j = i + 1; j < ops.length; j++) {
+      const b = ops[j];
+      if (a.t === "r" && b.t === "r" && a.tx !== b.tx && a.it === b.it) res.push({ i: i + 1, j: j + 1, it: a.it });
+    }
+  });
+  return res;
+}
+
+/* 2相ロック：トランザクションごとに，最初のアンロック（またはコミット・アボート）より後にロックがあれば違反．
+   phase[k] は "g"（成長相＝最初の操作から，最初のアンロックより前の最後のロックまで．ポイント資料「成長相＝lock(B) まで」），
+   "s"（縮退相＝最初のアンロックから），""（その間の read・write）．アボートのあとのやり直しは別に数える */
+function twoPL(ops) {
+  const phase = {}, res = {};
+  TXS.forEach(tx => {
+    const segs = [[]];
+    ops.forEach((o, k) => {
+      if (o.tx !== tx) return;
+      segs[segs.length - 1].push(k);
+      if (o.t === "abort" || o.t === "a" || o.t === "c") segs.push([]);
+    });
+    res[tx] = segs.filter(s => s.some(k => isLock(ops[k]))).map(seg => {
+      let fu = -1;
+      const viol = [];
+      seg.forEach(k => {
+        const o = ops[k];
+        if (fu < 0 && (o.t === "ul" || o.t === "c" || o.t === "a" || o.t === "abort")) fu = k;
+        if (isLock(o) && fu >= 0) viol.push(k);
+      });
+      const before = seg.filter(k => isLock(ops[k]) && (fu < 0 || k < fu));
+      const lastLock = before.length ? Math.max(...before) : -1;
+      seg.forEach(k => { phase[k] = fu >= 0 && k >= fu ? "s" : k <= lastLock ? "g" : ""; });
+      return { seg, firstUnlock: fu, lastLock, viol, follows: !viol.length };
+    });
+  });
+  return { phase, res };
+}
+
+/* 並びの「形」：トランザクション名と項目名を，出てきた順に付け直す（T1↔T2・項目名の入れ替えも同じ形とみなす） */
+function sig(ops) {
+  const tm = {}, im = {};
+  let nt = 0, ni = 0;
+  return ops.filter(o => o.t !== "note").map(o => {
+    if (!(o.tx in tm)) tm[o.tx] = "ab"[nt++];
+    let s = tm[o.tx] + ({ r: "r", w: "w", c: "c", a: "a", abort: "a", sl: "s", xl: "x", ul: "u", lk: "l" }[o.t]);
+    if (o.it) { if (!(o.it in im)) im[o.it] = ++ni; s += im[o.it]; }
+    return s;
+  });
+}
+const sigStr = ops => sig(ops).join(" ");
+
+/* ---------- 重複禁止：演習・小テスト・ポイント資料・スライドと同じ並び ---------- */
+const BAN_SCHED = [   // 型T・U・X（read・write・COMMIT・ROLLBACK）
+  ["第12回演習1 S1／スライドの直列化可能な例", "1rX 1wX 2rX 2wX 1rY 1wY 2rY 2wY"],
+  ["第12回演習1 S2", "1rX 1wX 2rX 2wX 2rY 2wY 1rY 1wY"],
+  ["小テスト問5", "2rX 2wX 1rX 1wX 2rY 2wY 1rY 1wY"],
+  ["第12回 型T の例／例1", "1rX 2rX 1wX 2wX"],
+  ["例1 の直列版", "1rA 1wA 1c 2rA 2wA"],
+  ["第12回演習2 (a)／型U の例", "1rP 1wP 2rP 1a 2c"],
+  ["第12回演習2 (b)／小テスト問6 (1)", "1rQ 2rQ 1wQ 2wQ 1c 2c"],
+  ["第12回演習2 (c)／小テスト問6 (2)", "1rR 2rR 2wR 2c 1rR 1c"],
+  ["第12回演習2 (d)", "1rS 1wS 1c 2rS 2c"],
+  ["例2", "1rB 1wB 2rB 1a"],
+  ["例3", "1rC 2rC 2wC 2c 1rC"],
+  ["第13回演習3", "2rA 1rA 2rB 2wB 1rB 1wB"],
+  ["小テスト問10", "1rP 2rP 2wP 2rQ 2wQ 1rQ"],
+].map(([n, s]) => ({ name: n, full: sigStr(P(s)), rw: sigStr(P(s).filter(isRW)) }));
+
+const BAN_W = [   // 型W（前の部分が同じものも出さない）
+  ["第13回演習2", "1xA 2sB 2sA 1xB"],
+  ["小テスト問9", "1sP 2sP 1xQ 2sQ 1xP"],
+  ["第13回 型W の例", "1sA 2sA 2xB 1xB 2uA 2uB"],
+  ["スライドのデッドロックの例", "1xA 2xB 1xB 2xA"],
+  ["スライドのロックで更新の喪失を防ぐ例", "1xA 2xA 1uA"],
+].map(([n, s]) => ({ name: n, sig: sig(P(s)) }));
+
+const BAN_V = [   // 型V（1つのトランザクション）
+  ["第13回演習1 (a)", "1lA 1lB 1rA 1rB 1uA 1uB"],
+  ["第13回演習1 (b)", "1lA 1rA 1uA 1lB 1rB 1uB"],
+  ["第13回演習1 (c)", "1lA 1rA 1lB 1rB 1uB 1wA 1uA"],
+  ["第13回演習1 (2)", "1lA 1rA 1wA 1lB 1uA 1rB 1wB 1uB"],
+  ["小テスト問8 (1)／型V の例", "1lP 1rP 1lQ 1uP 1rQ 1wQ 1uQ"],
+  ["小テスト問8 (2)", "1lP 1rP 1uP 1lQ 1rQ 1wQ 1uQ"],
+].map(([n, s]) => ({ name: n, src: s, sig: sigStr(P(s)) }));
+const BAN_V_PREFIX = sigStr(P("1lA 1rA 1uA 1lB"));   // 型V の例（従わない）は「lock(A)，read(A)，unlock(A)，lock(B)，…」
+
+/* 隣り合う read どうし（別のトランザクション）を入れ替えただけの並びも同じとみなす */
+function rrVariants(ops) {
+  const seen = new Map([[sigStr(ops), ops]]), q = [ops];
+  while (q.length && seen.size < 300) {
+    const cur = q.shift();
+    for (let i = 0; i + 1 < cur.length; i++) {
+      const a = cur[i], b = cur[i + 1];
+      if (a.t !== "r" || b.t !== "r" || a.tx === b.tx) continue;
+      const nx = cur.slice(); nx[i] = b; nx[i + 1] = a;
+      const s = sigStr(nx);
+      if (!seen.has(s)) { seen.set(s, nx); q.push(nx); }
+    }
+  }
+  return [...seen.values()];
+}
+function bannedSched(ops) {
+  for (const v of rrVariants(ops)) {
+    const f = sigStr(v), r = sigStr(v.filter(isRW));
+    const b = BAN_SCHED.find(b => b.full === f || b.rw === r);
+    if (b) return b;
+  }
+  return null;
+}
+function bannedW(ops) {
+  const s = sig(ops);
+  return BAN_W.find(b => { const n = Math.min(s.length, b.sig.length); return s.slice(0, n).join(" ") === b.sig.slice(0, n).join(" "); }) || null;
+}
+/* write を除いた形でも比べる（write の有無だけが違うものも出さない） */
+const noW = ops => ops.filter(o => o.t !== "w");
+const BAN_V_NOW = BAN_V.map(b => ({ name: b.name, sig: sigStr(noW(P(b.src))) }));
+function bannedV(col) {
+  const s = sigStr(col), s2 = sigStr(noW(col));
+  if (s.startsWith(BAN_V_PREFIX) || s2.startsWith(BAN_V_PREFIX)) return { name: "型V の例（従わない）" };
+  return BAN_V.find(b => b.sig === s) || BAN_V_NOW.find(b => b.sig === s2) || null;
+}
+/* 型T の値の組：演習（X＝10・Y＝20，−5 と ×2），小テスト（X＝2・Y＝3，＋3 と ×4），ポイント資料（X＝10，＋5 と ×2），
+   スライド（X＝1・Y＝4，＋2 と ×10） */
+function bannedTValues(sc) {
+  const iv = sc.items.map(i => sc.init[i]).join(",");
+  if (["10,20", "2,3", "1,4", "10", "100"].includes(iv)) return true;
+  const adds = new Set(), muls = new Set();
+  sc.ops.forEach(o => { if (o.t === "w" && o.f) (o.f[0] === "*" ? muls : adds).add(o.f[1]); });
+  return [[5, 2], [3, 4], [2, 10], [30, 20]].some(([a, m]) => adds.has(a) && muls.has(m));
+}
+
+/* ---------- ランダムな問題 ---------- */
+const rnd = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
+const pick = arr => arr[Math.floor(Math.random() * arr.length)];
+const shuffle = arr => { const a = arr.slice(); for (let i = a.length - 1; i > 0; i--) { const j = rnd(0, i); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+function interleave(...lists) {
+  const idx = lists.map(() => 0), out = [];
+  for (;;) {
+    const rest = lists.map((l, i) => l.length - idx[i]);
+    const tot = rest.reduce((a, b) => a + b, 0);
+    if (!tot) return out;
+    let r = Math.random() * tot, i = 0;
+    while (r >= rest[i]) { r -= rest[i]; i++; }
+    out.push(lists[i][idx[i]++]);
+  }
+}
+const allValues = (sc, ops) => simulate(sc, ops).trace.flatMap(s => Object.values(s.db));
+
+/* 型T：T1・T2 の一方は足す・引く・移す，他方は掛ける（足し算どうしだと T1→T2 と T2→T1 が同じ値になる） */
+function genT() {
+  const wantSer = Math.random() < 0.45;
+  for (let tries = 0; tries < 20000; tries++) {
+    const items = ["X", "Y"];
+    const adder = pick(TXS), kind = pick(["add", "add", "sub", "move"]);
+    const k = rnd(1, 9), m = rnd(2, 5);
+    const init = { X: rnd(1, 9), Y: rnd(1, 9) };
+    const fA = it => kind === "add" ? ["+", k] : kind === "sub" ? ["-", k] : it === "X" ? ["-", k] : ["+", k];
+    const prog = tx => (Math.random() < 0.2 ? ["Y", "X"] : ["X", "Y"])
+      .flatMap(it => [R(tx, it), W(tx, it, ...(tx === adder ? fA(it) : ["*", m]))]);
+    const ops = interleave(prog("T1"), prog("T2"));
+    // 文：先に書くほうは連用形（足し・引き・移し・し），あとに書くほうは終止形（足す・引く・移す・する）
+    const verbA = kind === "add" ? [`X と Y にそれぞれ ${k} を足し`, "足す"] : kind === "sub" ? [`X と Y からそれぞれ ${k} を引き`, "引く"] : [`X から Y へ ${k} を移し`, "移す"];
+    const textA = end => end ? verbA[0].replace(/(足し|引き|移し)$/, verbA[1]) : verbA[0];
+    const textM = end => `X と Y をそれぞれ${m}倍${end ? "する" : "し"}`;
+    const desc = adder === "T1" ? `T1 は ${textA(false)}，T2 は ${textM(true)}` : `T1 は ${textM(false)}，T2 は ${textA(true)}`;
+    const sc = { kind: "T", name: "ランダムな問題（型T）", items, init, ops, desc };
+    if (bannedSched(ops) || bannedTValues(sc)) continue;
+    if (allValues(sc, ops).some(v => v < 0 || v > 300)) continue;
+    const J = judgeT(sc, ops);
+    if (items.some(i => J.s12.db[i] === J.s21.db[i])) continue;   // 講義の約束：T1→T2 と T2→T1 が同じ値の項目は作らない
+    if ([J.s12, J.s21].some(s => Object.values(s.db).some(v => v < 0 || v > 300))) continue;
+    const cj = conflictJudge(conflicts(ops));
+    if (cj.ok !== J.ser) continue;                                  // 値の判定と相反の判定が食い違う（たまたま同じ値）ものは出さない
+    if (cj.ok && cj.order !== J.order) continue;
+    if (J.ser !== wantSer) continue;
+    return sc;
+  }
+  return null;
+}
+
+/* 型U：プログラムを作って交互に並べ，起きた異状で分類する．狙った答えになったものだけ採る */
+function genU(target) {
+  target = target || pick(["更新の喪失", "汚読", "反復不可能な読み", "異状なし"]);
+  for (let tries = 0; tries < 50000; tries++) {
+    const items = shuffle(["A", "B", "C", "D"]).slice(0, Math.random() < 0.5 ? 1 : 2).sort();
+    const init = {};
+    items.forEach(i => { init[i] = rnd(2, 20); });
+    const prog = tx => {
+      const its = items.length === 1 || Math.random() < 0.6 ? items.slice() : [pick(items)];
+      const ops = [];
+      its.forEach(it => {
+        ops.push(R(tx, it));
+        const r = Math.random();
+        if (r < 0.55) ops.push(W(tx, it, pick(["+", "-"]), rnd(1, 9)));
+        else if (r < 0.8) ops.push(R(tx, it));
+      });
+      ops.push(Math.random() < 0.25 ? RB(tx) : C(tx));
+      return ops;
+    };
+    const p1 = prog("T1"), p2 = prog("T2");
+    if (p1.length + p2.length < 5 || p1.length + p2.length > 8) continue;
+    const ops = interleave(p1, p2);
+    const sc = { kind: "U", name: "ランダムな問題（型U）", items, init, ops };
+    if (bannedSched(ops)) continue;
+    const sim = simulate(sc, ops);
+    if (sim.ambiguous) continue;
+    if (sim.trace.some(s => Object.values(s.db).some(v => v < 0))) continue;
+    const kinds = new Set(sim.anomalies.map(a => a.kind));
+    if (kinds.size > 1) continue;
+    if (sim.anomalies.length > 1) continue;
+    if (sim.anomalies.some(a => a.kind === "汚読") && !ops.some(o => o.t === "a")) continue;
+    if (sim.anomalies.some(a => a.kind === "更新の喪失" && ops.some(o => o.t === "a"))) continue;
+    const ans = kinds.size ? [...kinds][0] : "異状なし";
+    if (ans !== target) continue;
+    // 異状なしは，同じ項目に2つのトランザクションが触れるものだけ（引っかけになるもの）
+    if (ans === "異状なし" && !items.some(it => TXS.every(t => ops.some(o => o.tx === t && o.it === it)) && ops.some(o => o.t === "w" && o.it === it))) continue;
+    return sc;
+  }
+  return null;
+}
+const answerU = sc => { const a = simulate(sc, sc.ops).anomalies; return a.length ? a[0].kind : "異状なし"; };
+
+/* 型X：read・write だけ（値なし）．相反する組が2つ以上 */
+function genX() {
+  const want = Math.random() < 0.5;
+  for (let tries = 0; tries < 20000; tries++) {
+    const items = ["A", "B"];
+    const prog = tx => {
+      const its = Math.random() < 0.75 ? shuffle(items) : [pick(items)];
+      return its.flatMap(it => pick([["r"], ["w"], ["r", "w"], ["r", "w"]]).map(t => t === "r" ? R(tx, it) : W(tx, it)));
+    };
+    const p1 = prog("T1"), p2 = prog("T2");
+    const n = p1.length + p2.length;
+    if (n < 5 || n > 7) continue;
+    const ops = interleave(p1, p2);
+    const cf = conflicts(ops);
+    if (cf.length < 2 || cf.length > 5) continue;
+    const cj = conflictJudge(cf);
+    if (cj.ok !== want) continue;
+    if (bannedSched(ops)) continue;
+    if (!readPairs(ops).length && Math.random() < 0.6) continue;   // read どうしの組（引っかけ）を多めに
+    return { kind: "X", name: "ランダムな問題（型X）", items, ops, noValues: true };
+  }
+  return null;
+}
+
+/* 型V：1つのトランザクション．項目ごとに lock → read（→ write）→ unlock の順を守り，並べ方を変える．
+   2項目で従わない形は「lock(A)，read(A)，unlock(A)，lock(B)，…」（ポイント資料の例）しかないので，従わない問題は3項目で作る */
+function genVcol(want) {
+  for (let tries = 0; tries < 5000; tries++) {
+    const ni = want ? pick([2, 2, 3]) : 3;
+    const items = shuffle(["A", "B", "C"]).slice(0, ni).sort();
+    const per = items.map(it => [LK("T1", it), R("T1", it), ...(Math.random() < (ni === 2 ? 0.5 : 0.25) ? [W("T1", it)] : []), UL("T1", it)]);
+    const col = interleave(...per);
+    if (col.length < 6 || col.length > 10) continue;
+    const r = twoPL(col).res.T1[0];
+    if (r.follows !== want) continue;
+    if (bannedV(col)) continue;
+    return col;
+  }
+  return null;
+}
+function genV() {
+  for (let tries = 0; tries < 200; tries++) {
+    const w1 = Math.random() < 0.5, w2 = Math.random() < 0.5;
+    const c1 = genVcol(w1), c2 = genVcol(w2);
+    if (!c1 || !c2 || sigStr(c1) === sigStr(c2)) continue;
+    return { kind: "V", name: "ランダムな問題（型V）", cols: [c1, c2], noValues: true };
+  }
+  return null;
+}
+
+/* 型W：要求を1つずつ足して実行する．待っているトランザクションは次の操作に進まない */
+function genW() {
+  const wantDL = Math.random() < 0.5;
+  for (let tries = 0; tries < 20000; tries++) {
+    const items = ["A", "B"], n = rnd(4, 6), ops = [];
+    const sc = { kind: "W", items, init: {}, ops };
+    let dl = false;
+    while (ops.length < n) {
+      const sim = simulate(sc, ops);
+      const st = sim.trace[sim.trace.length - 1];
+      if (ops.length && sim.ev[ops.length - 1].deadlock) { dl = true; break; }
+      const cands = [];
+      TXS.forEach(tx => {
+        if (st.waiting[tx]) return;
+        const unlocked = ops.some(o => o.tx === tx && o.t === "ul");   // どちらも2相ロックに従う（アンロックのあとにロックしない）
+        items.forEach(it => {
+          const own = st.locks[it][tx], oth = st.locks[it][other(tx)];
+          if (!unlocked && !own) cands.push(SL(tx, it), XL(tx, it), XL(tx, it));
+          else if (!unlocked && own === "S" && oth === "S") cands.push(XL(tx, it));   // 共有ロックを持ち合っている項目への専有ロック（小テストの引っかけと同じ考え方）
+          if (own && ops.length >= 2) cands.push(UL(tx, it));
+        });
+      });
+      if (!cands.length) break;
+      ops.push(pick(cands));
+    }
+    const sim = simulate(sc, ops);
+    dl = sim.ev[ops.length - 1].deadlock;
+    if (dl !== wantDL) continue;
+    const waits = sim.ev.filter(e => e.lock && e.lock.res === "待ち").length;
+    if (!waits) continue;
+    if (!TXS.every(t => ops.some(o => o.tx === t))) continue;
+    if (ops[ops.length - 1].t === "ul" && !sim.ev[ops.length - 1].grants.length) continue;   // 意味のないアンロックで終わらない
+    if (bannedW(ops)) continue;
+    return { kind: "W", name: "ランダムな問題（型W）", items, init: {}, ops, noValues: true };
+  }
+  return null;
+}
+
+/* ---------- 答え合わせ ---------- */
+function gradeT(sc, ans) {
+  const J = judgeT(sc, sc.ops);
+  const valOk = sc.items.every(i => ans.vals && ans.vals[i] !== "" && ans.vals[i] !== undefined && Number(ans.vals[i]) === J.fin[i]);
+  const corr = J.ser ? J.order : "なし";
+  return { J, valOk, jOk: ans.j === corr, corr };
+}
+function gradeX(sc, ans) {
+  const cf = conflicts(sc.ops), cj = conflictJudge(cf);
+  const corrSet = new Set(cf.map(c => c.i + "-" + c.j));
+  const got = new Set(ans.pairs || []);
+  const pairsOk = corrSet.size === got.size && [...corrSet].every(p => got.has(p));
+  const corr = cj.ok ? cj.order : "なし";
+  return { cf, cj, pairsOk, jOk: ans.j === corr, corr, missing: [...corrSet].filter(p => !got.has(p)), extra: [...got].filter(p => !corrSet.has(p)) };
+}
+function gradeV(sc, ans) {
+  return sc.cols.map((col, c) => {
+    const r = twoPL(col).res.T1[0];
+    const a = (ans.cols || [])[c] || {};
+    const fOk = a.f === (r.follows ? "○" : "×");
+    const nOk = r.follows || r.viol.map(k => k + 1).includes(Number(a.n));
+    return { r, fOk, nOk, ok: fOk && nOk };
+  });
+}
+function gradeW(sc, ans) {
+  const sim = simulate(sc, sc.ops);
+  const rows = sim.ev.filter(e => e.lock).map(e => ({ k: e.k, res: e.lock.res, ok: (ans.res || {})[e.k] === e.lock.res }));
+  const dl = sim.ev[sc.ops.length - 1].deadlock;
+  return { sim, rows, dl, dlOk: ans.dl === (dl ? "なる" : "ならない") };
+}
+
+/* ---------- 例題（スライド・ポイント資料のとおり） ---------- */
+const PRESETS = {
+  ex1: {
+    name: "例1 引き出し（交互に実行）", items: ["A"], init: { A: 100 },
+    label: { T1: "T1（夫：30 引き出し）", T2: "T2（妻：20 引き出し）" },
+    intro: "例1：口座 A の残高は 100（万円）．夫（T1）が 30，妻（T2）が 20 を同時に引き出す．正しい結果は <b>50</b>",
+    ops: [R("T1", "A"), R("T2", "A"), W("T1", "A", "-", 30), W("T2", "A", "-", 20)],
+  },
+  ex1s: {
+    name: "例1 引き出し（直列：T1→T2）", items: ["A"], init: { A: 100 },
+    label: { T1: "T1（夫：30 引き出し）", T2: "T2（妻：20 引き出し）" },
+    intro: "例1 を1つずつ順番に（T1 が終わってから T2）実行する．これは<b>直列スケジュール</b> T1→T2",
+    ops: [R("T1", "A"), W("T1", "A", "-", 30), C("T1"), R("T2", "A"), W("T2", "A", "-", 20)],
+  },
+  ex2: {
+    name: "例2 仕送りの取り消し", items: ["B"], init: { B: 0 },
+    label: { T1: "T1（母：振り込み）", T2: "T2（息子：残高照会）" },
+    intro: "例2：息子の口座 B は 0．母（T1）の 10 の振り込みが途中で取り消された．同じころ息子（T2）が残高を見た",
+    ops: [R("T1", "B"), W("T1", "B", "+", 10), R("T2", "B"), RB("T1"), NOTE("T2", "「残高 10」で引き出す")],
+  },
+  ex3: {
+    name: "例3 座席予約", items: ["C"], init: { C: 1 },
+    label: { T1: "T1（A さん）", T2: "T2（B さん：1席予約）" },
+    intro: "例3：残席数 C は 1．A さん（T1）が残席を確認したあと，電話で少し席を外した．その間に B さん（T2）が予約した",
+    ops: [R("T1", "C"), R("T2", "C"), W("T2", "C", "-", 1), C("T2"), R("T1", "C")],
+  },
+  ex4: {
+    name: "直列化可能な例", items: ["X", "Y"], init: { X: 1, Y: 4 },
+    intro: "最初は X＝1，Y＝4．T1 は X と Y に 2 を足し，T2 は X と Y を10倍する．交互に実行しているが，結果はどうなるか",
+    ops: [R("T1", "X"), W("T1", "X", "+", 2), R("T2", "X"), W("T2", "X", "*", 10),
+          R("T1", "Y"), W("T1", "Y", "+", 2), R("T2", "Y"), W("T2", "Y", "*", 10)],
+  },
+  ex5: {
+    name: "ロックで更新の喪失を防ぐ", items: ["A"], init: { A: 100 }, view: "pl",
+    intro: "例1（A＝100．T1 が 30，T2 が 20 引き出す）に専有ロック（xlock）を付けた．「ロック」の欄で許可・待ちを見る",
+    ops: [XL("T1", "A"), R("T1", "A"), XL("T2", "A"), W("T1", "A", "-", 30), UL("T1", "A"), R("T2", "A"), W("T2", "A", "-", 20)],
+  },
+  ex6: {
+    name: "すぐアンロックすると", items: ["X", "Y"], init: { X: 1, Y: 4 }, view: "cf",
+    intro: "項目ごとに「ロック → 読み書き → アンロック」をすぐ行う．値は「直列化可能な例」と同じ（X＝1，Y＝4．T1 は 2 を足し，T2 は10倍）",
+    ops: [XL("T1", "X"), R("T1", "X"), W("T1", "X", "+", 2), UL("T1", "X"),
+          XL("T2", "X"), R("T2", "X"), W("T2", "X", "*", 10), UL("T2", "X"),
+          XL("T2", "Y"), R("T2", "Y"), W("T2", "Y", "*", 10), UL("T2", "Y"),
+          XL("T1", "Y"), R("T1", "Y"), W("T1", "Y", "+", 2), UL("T1", "Y")],
+  },
+  ex6b: {
+    name: "2相ロックにすると", items: ["X", "Y"], init: { X: 1, Y: 4 }, view: "pl",
+    intro: "前の例を2相ロック（すべてのロックを，最初のアンロックより前にかける）にした版．T1 は unlock(X) の前に xlock(Y) をかけておく",
+    ops: [XL("T1", "X"), XL("T1", "Y"), R("T1", "X"), W("T1", "X", "+", 2),
+          XL("T2", "X"), UL("T1", "X"), R("T1", "Y"), W("T1", "Y", "+", 2), UL("T1", "Y"),
+          R("T2", "X"), W("T2", "X", "*", 10), XL("T2", "Y"), R("T2", "Y"), W("T2", "Y", "*", 10), UL("T2", "X"), UL("T2", "Y")],
+  },
+  ex7: {
+    name: "デッドロック（送金）", items: ["A", "B"], init: { A: 100, B: 100 }, view: "pl", noSerial: true, noCf: true,
+    intro: "T1 は A から B へ 10，T2 は B から A へ 5 を送金する（最初は A＝100，B＝100．どちらも2相ロックに従う）",
+    ops: [XL("T1", "A"), XL("T2", "B"), XL("T1", "B"), XL("T2", "A")],
+    cont: {   // アボートしたあと：残ったほうが最後まで進み，アボートしたほうはやり直す（COMMIT でロックを外す）
+      T1: [R("T2", "B"), W("T2", "B", "-", 5), R("T2", "A"), W("T2", "A", "+", 5), C("T2"),
+           XL("T1", "A"), XL("T1", "B"), R("T1", "A"), W("T1", "A", "-", 10), R("T1", "B"), W("T1", "B", "+", 10), C("T1")],
+      T2: [R("T1", "A"), W("T1", "A", "-", 10), R("T1", "B"), W("T1", "B", "+", 10), C("T1"),
+           XL("T2", "B"), XL("T2", "A"), R("T2", "B"), W("T2", "B", "-", 5), R("T2", "A"), W("T2", "A", "+", 5), C("T2")],
+    },
+  },
+  ex8: {
+    name: "型W の例", items: ["A", "B"], init: {}, noValues: true, view: "pl",
+    intro: "ポイント資料の型W の例．slock は共有ロック，xlock は専有ロック．要求ごとに両立性行列で許可か待ちかを判定する",
+    ops: [SL("T1", "A"), SL("T2", "A"), XL("T2", "B"), XL("T1", "B"), UL("T2", "A"), UL("T2", "B")],
+  },
+};
+/* ---- ここまで規則 ---- */
+
+/* ================= 状態 ================= */
+const $ = id => document.getElementById(id);
+let S, hist = [];
+const save = () => hist.push(JSON.parse(JSON.stringify(S)));
+const RANDOM = { rT: genT, rU: genU, rX: genX, rV: genV, rW: genW };
+
+function initState(key, sc) {
+  const q = key in RANDOM ? { phase: "ask", ans: sc.kind === "V" ? { cols: [{}, {}] } : sc.kind === "X" ? { pairs: [] } : sc.kind === "W" ? { res: {} } : { vals: {} }, g: null } : null;
+  const hasLock = (sc.ops || []).some(isLock);
+  const view = sc.view || (sc.kind === "X" ? "cf" : sc.kind === "W" || hasLock ? "pl" : "val");
+  return { key, sc, ops: (sc.ops || []).slice(), pos: 0, view, hl: null, q, aborted: null };
+}
+function load(key) {
+  let sc = key in RANDOM ? RANDOM[key]() : null;
+  if (key in RANDOM && !sc) sc = RANDOM[key]();
+  if (!sc) sc = JSON.parse(JSON.stringify(PRESETS[key in PRESETS ? key : "ex1"]));
+  S = initState(key, sc); hist = []; render();
+}
+const nRows = () => S.sc.kind === "V" ? Math.max(...S.sc.cols.map(c => c.length)) : S.ops.length;
+
+function next() {
+  if (S.q && S.q.phase === "ask") { check(); return; }
+  if (S.pos >= nRows()) return;
+  save(); S.pos++; S.hl = null; render();
+}
+function toEnd() {
+  if (S.q && S.q.phase === "ask") return;
+  save(); S.pos = nRows(); S.hl = null; render();
+}
+function back() { if (hist.length) { S = hist.pop(); render(); } }
+function abort(tx) {
+  save();
+  const cont = S.sc.cont ? S.sc.cont[tx] : [C(other(tx))];
+  S.ops = S.ops.slice(0, S.pos).concat([AB(tx)], JSON.parse(JSON.stringify(cont)));
+  S.pos++; S.aborted = tx;
+  render();
+}
+function check() {
+  save();
+  const sc = S.sc, a = S.q.ans;
+  if (sc.kind === "T") S.q.g = gradeT(sc, a);
+  else if (sc.kind === "U") S.q.g = { corr: answerU(sc), ok: a.u === answerU(sc) };
+  else if (sc.kind === "X") S.q.g = gradeX(sc, a);
+  else if (sc.kind === "V") S.q.g = gradeV(sc, a);
+  else if (sc.kind === "W") S.q.g = gradeW(sc, a);
+  S.q.phase = "done"; S.pos = 0;
+  render();
+}
+
+/* ================= 描画 ================= */
+const num = k => k + 1;
+const fmt = (vals, items) => items.map(i => `${i}＝${vals[i]}`).join("，");
+const chip = (cls, t) => `<span class="chip ${cls}">${t}</span>`;
+const dirChip = (from, to) => chip(from === "T1" ? "c-d1" : "c-d2", `${from} → ${to}`);
+const hasVals = () => !S.sc.noValues && S.sc.items && S.sc.items.length && Object.keys(S.sc.init || {}).length;
+
+function lockReason(e) {
+  const L = e.lock, o = e.o;
+  const req = MODE_NAME[L.mode];
+  if (!L.holders.length) return `${o.it} にはほかのトランザクションのロックがない → ${req}を<b>許可</b>`;
+  const h = L.holders.map(x => `${x.tx} が${MODE_NAME[x.mode]}`).join("，");
+  const own = L.own ? `（${o.tx} 自身も${MODE_NAME[L.own]}を持っているが，見るのは<b>ほかの</b>トランザクションのロック）` : "";
+  if (L.res === "許可") return `${o.it} は ${h}を持っている．${req}どうしは両立する → <b>許可</b>${own}`;
+  return `${o.it} は ${h}を持っている．${req}の要求は両立しない → <b>待ち</b>${own}．${o.tx} はロックが外れるまで次の操作に進まない`;
+}
+
+function stepMsg(sim, k) {
+  const e = sim.ev[k], o = e.o, n = num(k), sc = S.sc;
+  let m = `番号 ${n}：`;
+  if (e.retry) m += `（${o.tx} をやり直す）`;
+  switch (o.t) {
+    case "r":
+      m += e.val === undefined ? `<b>${o.tx} が read(${o.it})</b>` : `<b>${o.tx} が read(${o.it})</b>．DB の ${o.it}（${e.val}）を読んで<b>手元</b>に置く`;
+      break;
+    case "w":
+      if (!o.f) { m += `<b>${o.tx} が write(${o.it})</b>`; break; }
+      m += `<b>${o.tx} が ${opText(o)}</b>．手元の ${e.base} から計算した ${e.val} を DB の ${o.it} に書く`;
+      if (e.base !== e.before) m += `（いまの DB の値 ${e.before} ではなく，<b>前に読んだ手元の値</b>から計算する）`;
+      break;
+    case "c":
+      m += `<b>${o.tx} がコミット</b>`;
+      if (e.released.length) m += `．持っていたロック（${e.released.join("・")}）をすべて外す`;
+      break;
+    case "a": case "abort": {
+      m += o.t === "a" ? `<b>${o.tx} が ROLLBACK</b>．` : `<b>DBMS が ${o.tx} をアボート</b>（デッドロックの解消）．`;
+      const rs = (e.restored || []).filter(r => r.to !== undefined);
+      if (rs.length) m += `${o.tx} の更新を取り消す．第11回の UNDO と同じく<b>更新前の値</b>を書き戻す（${rs.map(r => `${r.it}：${r.from} → ${r.to}`).join("，")}）`;
+      else m += `${o.tx} はまだ何も書いていない`;
+      if (e.released.length) m += `．${o.tx} のロック（${e.released.join("・")}）をすべて外す`;
+      if (o.t === "abort") m += `．アボートした ${o.tx} は，あとでやり直す`;
+      break;
+    }
+    case "sl": case "xl": case "lk":
+      m += `<b>${o.tx} が ${opText(o)} を要求</b>．${lockReason(e)}`;
+      break;
+    case "ul":
+      m += `<b>${o.tx} が unlock(${o.it})</b>．${o.it} のロックを外す`;
+      break;
+    case "note":
+      m += `<b>${o.tx}：${o.text}</b>．手元の値を使う（DB はもう ${fmt(sim.trace[k + 1].db, sc.items)}）`;
+      break;
+  }
+  e.grants.forEach(g => { m += `<br>→ 待っていた ${g.tx} の ${g.mode === "S" ? "slock" : sc.kind === "V" ? "lock" : "xlock"}(${g.it})（番号 ${num(g.k)}）を<b>許可</b>．${g.tx} は先に進める`; });
+  if (e.anom) {
+    const a = e.anom;
+    let t = "";
+    if (a.kind === "更新の喪失") t = `${o.tx} は番号 ${num(a.rk)} で読んだ古い値から計算して書いたので，番号 ${num(a.lk)} の <b>${a.lostTx} の更新が消えた</b>`;
+    if (a.kind === "汚読") t = `${a.reader} は番号 ${num(a.rk)} で，<b>まだコミットしていない</b> ${a.writer} が番号 ${num(a.wk)} で書いた ${a.it}（${a.v}）を読んでいた．その値は取り消され，<b>存在しなかった値</b>になった`;
+    if (a.kind === "反復不可能な読み") t = `${o.tx} は ${a.it} を2回読んだ（番号 ${num(a.first)}：${a.v1}，番号 ${n}：${a.v2}）．間に ${a.writer} が書き換えてコミットした`;
+    m += `<br>${chip("c-anom", a.kind)} ${t}<span class="def">${a.kind}：${ANOM_DEF[a.kind]}</span>`;
+  }
+  if (e.deadlock) m += `<br>${chip("c-dl", "デッドロック")} 待ちグラフに輪（${e.cycle.join(" → ")}）ができた．どちらも相手のロックが外れるのを待ち，進めない．「T1 をアボート」「T2 をアボート」のボタンでどちらかを選ぶ（DBMS はどれか1つをアボートして解消する）`;
+  if (e.err) m += `<br><span class="ng">${e.err}</span>`;
+  return m;
+}
+
+function introMsg() {
+  const sc = S.sc;
+  if (S.q && S.q.phase === "ask") {
+    const t = ({
+      T: () => `<b>型T</b>：最初は ${fmt(sc.init, sc.items)}．${sc.desc}．スケジュール S を実行したあとの値と，直列化可能かを答えて「答え合わせ」`,
+      U: () => `<b>型U</b>：このスケジュールで起きている異状を答える．同じ項目への操作だけを見て，3つの「起きる並び」と比べる`,
+      X: () => `<b>型X</b>：相反する操作の組をすべて選び，相反直列化可能かを答える．相反＝異なるトランザクションの，同じ項目への操作で，少なくとも一方が write`,
+      V: () => `<b>型V</b>：(1)(2) はそれぞれ2相ロックに従っているか．最初の unlock を探し，そのあとに lock があれば違反`,
+      W: () => `<b>型W</b>：各要求が許可か待ちかを両立性行列で判定し，最後にデッドロックになっているかを答える．待っているトランザクションは次の操作に進まない`,
+    })[sc.kind]();
+    return t;
+  }
+  if (S.q) return `答え合わせをした．「次へ」（キーボードの →）で1操作ずつ実行して確かめる`;
+  return (sc.intro || "") + "．「次へ」（キーボードの →）で1操作ずつ実行する";
+}
+
+function render() {
+  const sc = S.sc, isV = sc.kind === "V", ask = !!(S.q && S.q.phase === "ask");
+  const sim = isV ? null : simulate(sc, S.ops);
+  const n = nRows(), atEnd = S.pos >= n;
+  const lastEv = !isV && S.pos > 0 ? sim.ev[S.pos - 1] : null;
+  const dl = !!(lastEv && lastEv.deadlock);
+
+  const PH = S.q ? [["ask", "① 問題に答える"], ["run", "② 1操作ずつ確かめる"], ["end", "③ 最後まで：判定"]]
+                 : [["run", "① 1操作ずつ実行"], ["end", "② 最後まで：判定"]];
+  const ph = ask ? "ask" : atEnd ? "end" : "run";
+  $("phases").innerHTML = PH.map(([k, t]) => `<span class="${k === ph ? "on" : ""}">${t}</span>`).join("");
+
+  $("msg").innerHTML = ask || S.pos === 0 ? introMsg() : isV ? vMsg() : stepMsg(sim, S.pos - 1) + (atEnd && !dl ? `<br>最後まで進んだ．「判定」の欄を見る` : "");
+  $("bBack").disabled = !hist.length;
+  $("bReset").disabled = !hist.length && S.pos === 0;
+  $("bNext").disabled = !ask && atEnd;
+  $("bNext").textContent = ask ? "答えを見る ▶" : "次へ ▶";
+  $("bEnd").disabled = ask || atEnd;
+  $("bNew").style.display = S.q ? "" : "none";
+
+  if (isV) { renderV(); return; }
+  renderSched(sim, ask);
+  renderVals(sim, ask);
+  renderLocks(sim, ask, dl);
+  renderQuiz(sim);
+  renderView(sim, ask, atEnd);
+}
+
+function renderSched(sim, ask) {
+  const sc = S.sc, ops = S.ops, pos = S.pos;
+  const showVals = hasVals() && !ask;
+  const lockish = ops.some(isLock);
+  const pl = S.view === "pl" && !ask ? twoPL(ops.slice(0, pos)) : null;
+  const cf = S.view === "cf" && !ask && !sc.noCf ? conflicts(ops.slice(0, pos)) : [];
+  const cfMark = {};
+  cf.forEach(c => { [c.i, c.j].forEach(x => { cfMark[x] = (cfMark[x] || "") + (c.from === "T1" ? "1" : "2"); }); });
+  const hlSet = S.hl ? new Set(S.hl) : null;
+  const dirtyRows = {};   // 汚読：ROLLBACK まで進んだら，読んだ行にも印を付ける
+  sim.ev.slice(0, pos).forEach(e => { if (e.anom && e.anom.kind === "汚読") dirtyRows[e.anom.rk] = e.k; });
+  const L = sc.label || {};
+  $("schedTitle").innerHTML = `スケジュール${ask ? "<span class=\"note\">問題</span>" : ""}`;
+  let h = `<tr><th>番号</th><th>${L.T1 || "T1"}</th><th>${L.T2 || "T2"}</th>` +
+    (showVals ? sc.items.map(i => `<th style="text-align:center">${i}（DB）</th>`).join("") : "") +
+    (!ask ? `<th>${lockish ? "結果" : "異状"}</th>` : "") + `</tr>`;
+  ops.forEach((o, k) => {
+    const done = k < pos, e = done ? sim.ev[k] : null;
+    const cls = ask ? "" : [done ? "" : "fut", k === pos - 1 ? "cur" : ""].join(" ");
+    let txt = opText(o);
+    if (done && o.t === "r" && e.val !== undefined) txt += `　<span class="loc">手元 ${e.val}</span>`;
+    if (done && o.t === "w" && o.f) txt += `　<span class="loc">→ ${e.val}</span>`;
+    const tdc = ["op"];
+    if (pl && done && pl.phase[k]) tdc.push("ph-" + pl.phase[k]);
+    if (cfMark[k + 1]) { const s = new Set(cfMark[k + 1]); tdc.push(s.size === 2 ? "cf12" : s.has("1") ? "cf1" : "cf2"); }
+    if (hlSet && hlSet.has(k + 1)) tdc.push("hl");
+    let viol = "";
+    if (pl && done) {
+      const r = pl.res[o.tx] && pl.res[o.tx].find(r => r.viol.includes(k));
+      if (r) viol = " " + chip("c-anom", "2相ロック違反");
+    }
+    const cell = `<td class="${tdc.join(" ")}">${txt}${viol}</td>`;
+    const empty = `<td class="op"></td>`;
+    h += `<tr class="${cls}"><td class="no">${num(k)}</td>${o.tx === "T1" ? cell + empty : empty + cell}`;
+    if (showVals) sc.items.forEach(i => {
+      const v = done ? sim.trace[k + 1].db[i] : "";
+      const chg = done && e.changed.includes("db:" + i);
+      h += `<td class="v${chg ? " chg" : ""}">${v ?? ""}</td>`;
+    });
+    if (!ask) {
+      let r = "";
+      if (done) {
+        if (e.lock) {
+          r += e.lock.res === "許可" ? chip("c-ok", "許可") : chip("c-wait", "待ち");
+          if (e.lock.res === "待ち") {
+            r += `<span class="loc">${e.lock.holders.map(x => `${o.it} は ${x.tx} が${MODE_SHORT[x.mode]}`).join("，")}</span>`;
+            const g = sim.grantedAt[k];
+            if (g !== undefined && g < pos) r += ` <span class="loc">→ 番号 ${num(g)} で許可</span>`;
+          }
+        }
+        e.grants.forEach(g => { r += chip("c-ok", `${g.tx} を許可`); });
+        if (e.anom) r += chip("c-anom", e.anom.kind);
+        if (dirtyRows[k]) r += chip("c-anom", "汚読（番号 " + num(dirtyRows[k]) + " で取り消し）");
+        if (e.deadlock) r += chip("c-dl", "デッドロック");
+      }
+      h += `<td class="res">${r}</td>`;
+    }
+    h += `</tr>`;
+  });
+  $("sched").innerHTML = h;
+  let lg = "";
+  if (!ask && S.view === "pl" && lockish) lg = `${chip("c-g", "成長相")}ロックが増えていく間（最後のロックまで）　${chip("c-s", "縮退相")}最初のアンロック（またはコミット）から．その間の read・write は色なし`;
+  if (!ask && S.view === "cf" && !sc.noCf) lg = `左の線：相反する組の向き ${dirChip("T1", "T2")} ${dirChip("T2", "T1")}．「判定」の一覧の組を押すと，その2つを枠で示す`;
+  if (!ask && showVals) lg += (lg ? "<br>" : "") + "「手元」＝そのトランザクションが読んで持っている値．太字＝その操作で DB の値が変わった";
+  $("legend").innerHTML = lg;
+}
+
+function renderVals(sim, ask) {
+  const sc = S.sc, box = $("vals");
+  if (!hasVals()) { box.style.display = "none"; return; }
+  box.style.display = "";
+  const st = sim.trace[S.pos], e = S.pos > 0 ? sim.ev[S.pos - 1] : null;
+  const fl = key => e && !ask && e.changed.includes(key) ? " flash" : "";
+  let h = `<h2>手元の値と DB の値<span class="note">${ask || !S.pos ? "最初の値" : "番号 " + S.pos + " のあと"}</span></h2><div class="scroll"><table><tr><th></th>${sc.items.map(i => `<th>${i}</th>`).join("")}<th>状態</th></tr>`;
+  if (!ask) TXS.forEach(t => {
+    const w = st.waiting[t];
+    const stt = w ? `待ち（${w.mode === "S" ? "slock" : "xlock"}(${w.it})）` : st.status[t] || "まだ";
+    h += `<tr><td class="lb">${t} の手元</td>${sc.items.map(i => `<td class="val${fl(t + ":" + i)}">${st.local[t][i] ?? "—"}</td>`).join("")}<td class="st">${stt}</td></tr>`;
+  });
+  h += `<tr class="db"><td class="lb">DB</td>${sc.items.map(i => `<td class="val${fl("db:" + i)}">${st.db[i]}</td>`).join("")}<td class="st"></td></tr></table></div>`;
+  box.innerHTML = h;
+}
+
+function wfgSVG(st, edges, cycle) {
+  const col = cycle ? "var(--danger)" : "var(--fg)";
+  const pos = { T1: [50, 62], T2: [230, 62] };
+  let s = `<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:${col}"/></marker></defs>`;
+  edges.forEach(e => {
+    const up = e.from === "T1";
+    const d = up ? "M 72 50 Q 140 0 208 50" : "M 208 74 Q 140 124 72 74";
+    s += `<path d="${d}" fill="none" style="stroke:${col}" stroke-width="2.2" marker-end="url(#ah)"/>`;
+    s += `<text x="140" y="${up ? 20 : 112}" text-anchor="middle" style="fill:${col};font-size:12px">${e.it} を待つ</text>`;
+  });
+  TXS.forEach(t => {
+    const [x, y] = pos[t], w = st.waiting[t];
+    s += `<circle cx="${x}" cy="${y}" r="22" style="fill:var(--card);stroke:var(--accent)" stroke-width="2"${w ? ' stroke-dasharray="4 3"' : ""}/>`;
+    s += `<text x="${x}" y="${y + 5}" text-anchor="middle" style="fill:var(--fg);font-size:14px;font-weight:bold">${t}</text>`;
+  });
+  if (cycle) s += `<text x="140" y="66" text-anchor="middle" style="fill:var(--danger);font-size:13px;font-weight:bold">輪 → デッドロック</text>`;
+  else if (!edges.length) s += `<text x="140" y="66" text-anchor="middle" style="fill:var(--muted);font-size:12px">矢印なし</text>`;
+  return `<svg id="wfg" viewBox="0 0 280 130">${s}</svg>`;
+}
+
+function renderLocks(sim, ask, dl) {
+  const sc = S.sc, box = $("lockc");
+  if (!S.ops.some(isLock)) { box.style.display = "none"; return; }
+  box.style.display = "";
+  const st = sim.trace[S.pos], e = S.pos > 0 && !ask ? sim.ev[S.pos - 1] : null;
+  let h = `<h2>ロック<span class="note">${ask || !S.pos ? "" : "番号 " + S.pos + " のあと"}</span></h2><div class="lockgrid"><div>`;
+  h += `<table><tr><th>項目</th><th>持っている</th><th>待っている</th></tr>`;
+  sc.items.forEach(it => {
+    const hs = Object.entries(st.locks[it] || {});
+    const ws = TXS.filter(t => st.waiting[t] && st.waiting[t].it === it);
+    h += `<tr><td><b>${it}</b></td><td>${hs.length && !ask ? hs.map(([t, m]) => `${t}（${MODE_SHORT[m]}）`).join("，") : "—"}</td>` +
+         `<td>${ws.length && !ask ? ws.map(t => `${t}（${st.waiting[t].mode === "S" ? "slock" : "xlock"}）`).join("，") : "—"}</td></tr>`;
+  });
+  h += `</table>`;
+  // 両立性行列（いまの要求の行・列を色で示す）
+  let hr = null, hc = null;
+  if (e && e.lock) { hc = e.lock.mode; hr = e.lock.holders.length ? (e.lock.holders.some(x => x.mode === "X") ? "X" : "S") : "N"; }
+  const rows = [["N", "なし"], ["S", "共有ロック"], ["X", "専有ロック"]];
+  const cell = (r, c) => r === "N" ? "許可" : r === "S" && c === "S" ? "許可" : "待ち";
+  h += `<h3>両立性行列</h3><table class="mx"><tr><th>他が持っている</th><th class="${hc === "S" ? "hit" : ""}">共有を要求</th><th class="${hc === "X" ? "hit" : ""}">専有を要求</th></tr>` +
+       rows.map(([r, t]) => `<tr><th class="${hr === r ? "hit" : ""}">${t}</th>${["S", "X"].map(c => `<td class="${hr === r && hc === c ? "hit" : ""}">${cell(r, c)}</td>`).join("")}</tr>`).join("") + `</table>`;
+  h += `</div><div><h3 style="margin-top:0">待ちグラフ</h3>`;
+  const edges = ask ? [] : (e ? e.edges : []);
+  h += wfgSVG(ask ? { waiting: {} } : st, edges, e && e.cycle);
+  if (dl && !ask) h += `<div class="btns">${TXS.map(t => `<button class="danger pulse" data-ab="${t}">${t} をアボート</button>`).join("")}</div>`;
+  h += `</div></div>`;
+  box.innerHTML = h;
+  box.querySelectorAll("[data-ab]").forEach(b => b.onclick = () => abort(b.dataset.ab));
+}
+
+/* ---------- 判定の表示（値・相反・2相ロック） ---------- */
+function renderView(sim, ask, atEnd) {
+  const sc = S.sc, box = $("view");
+  if (ask) { box.style.display = "none"; return; }
+  box.style.display = "";
+  const tabs = [];
+  if (hasVals() && !sc.noSerial) tabs.push(["val", "値で比べる（型T）"]);
+  if (S.ops.some(isRW) && !sc.noCf) tabs.push(["cf", "相反する操作（型X）"]);
+  if (S.ops.some(isLock)) tabs.push(["pl", "2相ロック（型V）"]);
+  if (!tabs.some(([k]) => k === S.view)) S.view = tabs.length ? tabs[0][0] : "val";
+  let h = `<h2>判定<span class="tabs">${tabs.map(([k, t]) => `<button class="small${k === S.view ? " on" : ""}" data-v="${k}">${t}</button>`).join("")}</span></h2>`;
+  if (S.view === "val") h += viewVal(sim, atEnd);
+  if (S.view === "cf") h += viewCf(atEnd);
+  if (S.view === "pl") h += viewPl(atEnd);
+  if (!tabs.length) h += `<div class="hint">この例には判定する表示がない</div>`;
+  box.innerHTML = h;
+  box.querySelectorAll("[data-v]").forEach(b => b.onclick = () => { S.view = b.dataset.v; S.hl = null; render(); });
+  box.querySelectorAll("[data-hl]").forEach(li => li.onclick = () => {
+    const p = li.dataset.hl.split("-").map(Number);
+    S.hl = S.hl && S.hl.join("-") === p.join("-") ? null : p; render();
+  });
+}
+
+function viewVal(sim, atEnd) {
+  const sc = S.sc;
+  if (!atEnd) return `<div class="hint">最後まで進むと（「最後まで ▶▶」），直列スケジュール T1→T2・T2→T1 の最後の値と比べて，直列化可能かを判定する（型T）．同じになったら，最初の値を文字にした式でも比べる</div>`;
+  const J = judgeT(sc, S.ops);
+  const so = serialOrderOf(S.ops);
+  const writers = TXS.filter(t => S.ops.some(o => o.tx === t && o.t === "w" && o.f) && !S.ops.some(o => o.tx === t && o.t === "a"));
+  const judge = !so && writers.length === 2;
+  const row = (lb, v, ex, same) => `<tr class="${same && judge ? "same" : ""}"><td class="lb">${lb}</td>${sc.items.map(i => `<td>${v[i]}${ex ? `<span class="expr">${ex[i]}</span>` : ""}</td>`).join("")}</tr>`;
+  let h = `<div class="scroll"><table class="cmp"><tr><th></th>${sc.items.map(i => `<th>${i}</th>`).join("")}</tr>` +
+    row("S（このスケジュール）", J.fin, null, false) + row("T1→T2", J.s12.db, J.s12.ex, J.eq12) + row("T2→T1", J.s21.db, J.s21.ex, J.eq21) + `</table></div>`;
+  const anoms = sim.anomalies;
+  if (so) h += `<div class="res">このスケジュールは<b>直列スケジュール（${so}）</b>そのもの．異状は起きない</div>`;
+  else if (writers.length < 2) {
+    h += `<div class="res">${TXS.filter(t => !writers.includes(t)).join("・")} は DB の値を変えない（読むだけ，または ROLLBACK）ので，最後の値だけを比べても異状は分からない．` +
+         `${anoms.length ? `この例で起きたのは ${chip("c-anom", anoms[0].kind)}（読んだ<b>手元の値</b>に注目する）` : ""}</div>`;
+  } else {
+    const symLine = (lb, r) => `${lb}：${sc.items.map(i => `${i}＝${r.sx[i]}`).join("，")}`;
+    const same = [J.eq12 && "T1→T2", J.eq21 && "T2→T1"].filter(Boolean);
+    h += `<div class="res">${!same.length ? `S の結果は T1→T2 とも T2→T1 とも違う → <span class="ng">直列化可能でない</span>（反例が見つかった）` :
+         `S の結果は <b>${same.join("・")}</b> と同じ．たまたまかもしれないので，最初の値を ${sc.items.map(i => i.toLowerCase()).join("，")} にした式で確かめる<br>` +
+         `${symLine("S", J.sS)}<br>${same.map(o => symLine(o, o === "T1→T2" ? J.s12 : J.s21)).join("<br>")}<br>` +
+         (J.ser ? `式も同じ → どんな最初の値でも等価 → <span class="ok">直列化可能</span>${J.order !== "両方" ? `（${J.order} と等価）` : ""}` :
+                  `式が違う → 値が同じなのはたまたま → <span class="ng">直列化可能でない</span>`)}` +
+         `${anoms.length ? `．番号 ${num(anoms[0].k)} で ${chip("c-anom", anoms[0].kind)}が起きている` : ""}</div>`;
+    if (J.s12.db && sameVals(J.s12.db, J.s21.db, sc.items)) h += `<div class="hint">この例では T1→T2 と T2→T1 の最後の値が同じになる（足し算・引き算どうしは，順番を変えても同じ）</div>`;
+  }
+  h += `<div class="hint">等価：どんな最初の値で実行しても，最後の値がすべて同じ．式を書かずに判定する方法は「相反する操作（型X）」</div>`;
+  return h;
+}
+
+function viewCf(atEnd) {
+  const ops = S.ops.slice(0, S.pos);
+  const cf = conflicts(ops), rp = readPairs(ops);
+  let h = "";
+  if (!S.ops.some(isRW)) return `<div class="hint">read・write がない</div>`;
+  if (!cf.length) h += `<div class="hint">${S.pos ? "まだ相反する組はない" : "「次へ」で進めると，相反する組がここに出る"}</div>`;
+  else h += `<ul class="list">${cf.map(c => `<li class="hlable${S.hl && S.hl.join("-") === c.i + "-" + c.j ? " hlon" : ""}" data-hl="${c.i}-${c.j}"><b>${c.i} と ${c.j}</b>（${c.it}：${opText(S.ops[c.i - 1]).replace(/^.*，/, "")} と ${opText(S.ops[c.j - 1]).replace(/^.*，/, "")}）${dirChip(c.from, c.to)}</li>`).join("")}</ul>`;
+  if (rp.length) h += `<div class="hint">相反しない：${rp.map(p => `${p.i} と ${p.j}`).join("，")}（read どうし）</div>`;
+  if (atEnd) {
+    const cj = conflictJudge(cf);
+    h += `<div class="res">${!cf.length ? "相反する組がない → どちらの直列スケジュールとも等価" :
+      cj.ok ? `向きがすべて ${cj.order} → <span class="ok">相反直列化可能</span>（${cj.order} と等価．<b>どんな最初の値でも</b>）` :
+      `${dirChip("T1", "T2")}と${dirChip("T2", "T1")}の両方がある → <span class="ng">相反直列化可能でない</span>`}</div>`;
+    if (S.ops.some(o => o.t === "a")) h += `<div class="hint">相反の判定は read・write の並びだけを見る．ROLLBACK による汚読は，この判定では分からない</div>`;
+  } else h += `<div class="hint">最後まで進むと，相反直列化可能かを判定する</div>`;
+  return h;
+}
+
+function viewPl(atEnd) {
+  const ops = S.ops.slice(0, S.pos), r = twoPL(ops);
+  let h = "";
+  TXS.forEach(tx => {
+    (r.res[tx] || []).forEach((g, i) => {
+      const segOps = g.seg.map(k => `${num(k)}`);
+      const head = `<b>${tx}</b>${r.res[tx].length > 1 && i > 0 ? "（やり直し）" : ""}`;
+      const range = (a, b) => a === b ? `番号 ${a}` : `番号 ${a}〜${b}`;
+      const grow = g.firstUnlock >= 0 ? `成長相：${range(segOps[0], num(g.lastLock))}，縮退相：番号 ${num(g.firstUnlock)} から` : "まだアンロックしていない（成長相）";
+      h += `<div class="res">${head}：${grow}．` + (g.viol.length ? `${chip("c-anom", "従わない")} 番号 ${num(g.firstUnlock)} の ${opText(ops[g.firstUnlock])} のあとに，番号 ${g.viol.map(k => `${num(k)} の ${opText(ops[k])}`).join("・")}` : atEnd || g.firstUnlock >= 0 ? `${chip("c-ok", "従う")} アンロックのあとにロックがない` : "") + `</div>`;
+    });
+  });
+  if (!h) h = `<div class="hint">${S.pos ? "まだロックがない" : "「次へ」で進めると，トランザクションごとに成長相・縮退相を示す"}</div>`;
+  h += `<div class="hint">2相ロック：すべてのロックを，最初のアンロックより前にかける．read・write の位置は関係ない．COMMIT でロックを外すときは，COMMIT から縮退相</div>`;
+  if (S.sc.cont && S.aborted) h += `<div class="hint">アボートした ${S.aborted} は，ロックをすべて外してから最初からやり直す</div>`;
+  return h;
+}
+
+/* ---------- 問題（ランダム）の答え欄と答え合わせ ---------- */
+function opt(v, cur, label) { return `<option value="${v}"${v === cur ? " selected" : ""}>${label ?? v}</option>`; }
+const mark = ok => ok ? `<span class="ok">○</span>` : `<span class="ng">×</span>`;
+
+function renderQuiz(sim) {
+  const box = $("quiz"), q = S.q, sc = S.sc;
+  if (!q) { box.style.display = "none"; return; }
+  box.style.display = "";
+  const done = q.phase === "done", a = q.ans, g = q.g;
+  let h = `<h2>${{ T: "型T：実行して直列化可能かを判定", U: "型U：異状を判定", X: "型X：相反する操作", W: "型W：ロックの許可・待ちとデッドロック" }[sc.kind]}</h2>`;
+  if (sc.kind === "T") {
+    h += `<div>最初は ${fmt(sc.init, sc.items)}．${sc.desc}</div>`;
+    h += `<div class="form">(1) S を実行したあと：${sc.items.map(i => `${i}＝<input type="number" data-tv="${i}" value="${a.vals[i] ?? ""}"${done ? " disabled" : ""}>${done ? " " + mark(Number(a.vals[i]) === g.J.fin[i] && a.vals[i] !== "" && a.vals[i] !== undefined) : ""}`).join("　")}</div>`;
+    h += `<div class="form">(2) <select id="qj"${done ? " disabled" : ""}>${opt("", a.j, "選ぶ")}${opt("T1→T2", a.j, "直列化可能（T1→T2 と等価）")}${opt("T2→T1", a.j, "直列化可能（T2→T1 と等価）")}${opt("なし", a.j, "直列化可能でない")}</select>${done ? " " + mark(g.jOk) : ""}</div>`;
+    if (done) {
+      const J = g.J;
+      h += `<div class="res">答え：(1) <b>${fmt(J.fin, sc.items)}</b>　(2) <b>${J.ser ? `直列化可能（${J.order} と等価）` : "直列化可能でない"}</b><br>` +
+           `T1→T2：${sc.items.map(i => `${i}＝${J.s12.ex[i]}＝${J.s12.db[i]}`).join("，")}<br>T2→T1：${sc.items.map(i => `${i}＝${J.s21.ex[i]}＝${J.s21.db[i]}`).join("，")}<br>` +
+           (J.ser ? `S と ${J.order} はすべての項目が同じ．最初の値を文字にした式も同じ（S：${sc.items.map(i => `${i}＝${J.sS.sx[i]}`).join("，")}）→ どんな最初の値でも等価` : `S はどちらとも違う．${sim.anomalies.length ? `番号 ${num(sim.anomalies[0].k)} で ${sim.anomalies[0].lostTx} の更新が消える（更新の喪失）` : "項目によって先に読み書きするトランザクションが違う"}`) +
+           `．「次へ」で1操作ずつ確かめられる．read の行も DB の値を書く（変わらない）．write は<b>手元の値</b>から計算する</div>`;
+    }
+  }
+  if (sc.kind === "U") {
+    const ch = ["更新の喪失", "汚読", "反復不可能な読み", "異状なし"];
+    h += `<div class="btns" style="margin-top:0">${ch.map(c => `<button data-u="${c}" class="${a.u === c ? "on" : ""}"${done ? " disabled" : ""}>${c}</button>`).join("")}</div>`;
+    if (done) h += `<div class="res">${mark(g.ok)} 答え：<b>${g.corr}</b>．${uExplain(sim)}</div>`;
+  }
+  if (sc.kind === "X") {
+    const n = sc.ops.length, prs = [];
+    for (let i = 1; i <= n; i++) for (let j = i + 1; j <= n; j++) prs.push(i + "-" + j);
+    h += `<div>(1) 相反する操作の組をすべて選ぶ</div><div class="pairs">${prs.map(p => `<label><input type="checkbox" data-px="${p}"${a.pairs.includes(p) ? " checked" : ""}${done ? " disabled" : ""}> ${p.replace("-", " と ")}</label>`).join("")}</div>`;
+    h += `<div class="form">(2) <select id="qj"${done ? " disabled" : ""}>${opt("", a.j, "選ぶ")}${opt("T1→T2", a.j, "相反直列化可能（T1→T2 と等価）")}${opt("T2→T1", a.j, "相反直列化可能（T2→T1 と等価）")}${opt("なし", a.j, "相反直列化可能でない")}</select>${done ? " " + mark(g.jOk) : ""}</div>`;
+    if (done) {
+      h += `<div class="res">(1) ${mark(g.pairsOk)} 答え：${g.cf.map(c => `<b>${c.i} と ${c.j}</b>（${c.it}．${c.from} → ${c.to}）`).join("，")}` +
+           (g.missing.length ? `<br>足りない組：${g.missing.map(p => p.replace("-", " と ")).join("，")}` : "") +
+           (g.extra.length ? `<br>余分な組：${g.extra.map(p => p.replace("-", " と ")).join("，")}（同じトランザクション・違う項目・read どうしは相反しない）` : "") +
+           `<br>(2) 答え：<b>${g.cj.ok ? `相反直列化可能（${g.cj.order} と等価）` : "相反直列化可能でない"}</b>．${g.cj.ok ? `向きがすべて ${g.cj.order}` : "T1 → T2 と T2 → T1 の両方の向きがある"}．「判定」の欄の「相反する操作」で組を確かめられる</div>`;
+    }
+  }
+  if (sc.kind === "W") {
+    const reqs = sc.ops.map((o, k) => [o, k]).filter(([o]) => isLock(o));
+    h += `<div>(1) 各要求の結果</div>` + reqs.map(([o, k]) => {
+      const r = done ? g.rows.find(x => x.k === k) : null;
+      return `<div class="form">番号 ${num(k)}　${o.tx} ${opText(o)}：${["許可", "待ち"].map(c => `<button class="small${a.res[k] === c ? " on" : ""}" data-wk="${k}" data-wr="${c}"${done ? " disabled" : ""}>${c}</button>`).join("")}${r ? ` ${mark(r.ok)} 答え：<b>${r.res}</b>` : ""}</div>`;
+    }).join("");
+    h += `<div class="form">(2) 最後の操作のあと，デッドロックに${["なる", "ならない"].map(c => `<button class="small${a.dl === c ? " on" : ""}" data-dl="${c}"${done ? " disabled" : ""}>${c}</button>`).join("")}${done ? ` ${mark(g.dlOk)}` : ""}</div>`;
+    if (done) {
+      const last = g.sim.ev[sc.ops.length - 1];
+      h += `<div class="res">${g.dl ? `<b>デッドロックになる</b>．待ちグラフ ${last.cycle.join(" → ")} が輪になる．DBMS はどちらかをアボートして解消する（「最後まで」のあと，「アボート」のボタンで試せる）`
+        : `<b>デッドロックにならない</b>．${last.edges.length ? `待ちグラフは ${last.edges.map(e => `${e.from} → ${e.to}`).join("，")} だけで，輪がない（待っていても，いつかは進む）` : "最後には待っているトランザクションがない"}`}．` +
+        `「次へ」で1つずつ確かめる．共有ロックを持っている項目に専有ロックはかけられない（自分も共有ロックを持っていても，ほかに共有ロックがあれば待ち）</div>`;
+    }
+  }
+  if (!done) h += `<div class="btns"><button class="pri" id="bCheck">答え合わせ</button></div>`;
+  else h += `<div class="btns"><button id="bAgain">別の問題 ▶</button></div>`;
+  box.innerHTML = h;
+  box.querySelectorAll("[data-tv]").forEach(x => x.oninput = () => { a.vals[x.dataset.tv] = x.value; });
+  if ($("qj")) $("qj").onchange = e => { a.j = e.target.value; };
+  box.querySelectorAll("[data-u]").forEach(b => b.onclick = () => { a.u = b.dataset.u; render(); });
+  box.querySelectorAll("[data-px]").forEach(c => c.onchange = () => { a.pairs = c.checked ? [...a.pairs, c.dataset.px] : a.pairs.filter(p => p !== c.dataset.px); });
+  box.querySelectorAll("[data-wk]").forEach(b => b.onclick = () => { a.res[b.dataset.wk] = b.dataset.wr; render(); });
+  box.querySelectorAll("[data-dl]").forEach(b => b.onclick = () => { a.dl = b.dataset.dl; render(); });
+  if ($("bCheck")) $("bCheck").onclick = check;
+  if ($("bAgain")) $("bAgain").onclick = () => load(S.key);
+}
+
+function uExplain(sim) {
+  const a = sim.anomalies[0], ops = S.ops;
+  if (a) {
+    if (a.kind === "更新の喪失") return `${a.lostTx} と ${other(a.lostTx)} がどちらも ${a.it} を読んでから書く．番号 ${num(a.k)} の write は番号 ${num(a.rk)} で読んだ古い値から計算するので，番号 ${num(a.lk)} の ${a.lostTx} の更新が消える`;
+    if (a.kind === "汚読") return `${a.writer} が番号 ${num(a.wk)} で書いた ${a.it} を，コミット前に番号 ${num(a.rk)} で ${a.reader} が読んだ（${a.writer} は番号 ${num(a.at)} で ROLLBACK）`;
+    return `${other(a.writer)} の2回の read(${a.it})（番号 ${num(a.first)} と ${num(a.k)}）の間に，${a.writer} が番号 ${num(a.wk)} で書き換えてコミットした`;
+  }
+  const hints = [];
+  ops.forEach((o, k) => {
+    if (o.t !== "r") return;
+    const w = ops.slice(0, k).map((x, i) => [x, i]).filter(([x]) => x.t === "w" && x.tx !== o.tx && x.it === o.it).pop();
+    if (w) {
+      const fin = ops.findIndex(x => x.tx === w[0].tx && (x.t === "c" || x.t === "a"));
+      if (fin >= 0 && fin < k) hints.push(`番号 ${num(k)} の read(${o.it}) は，${w[0].tx} が${ops[fin].t === "c" ? "コミット" : "ROLLBACK"}（番号 ${num(fin)}）したあとに読んでいるので汚読ではない`);
+    }
+  });
+  TXS.forEach(t => {
+    const rs = ops.map((x, i) => [x, i]).filter(([x]) => x.tx === t && x.t === "r");
+    const its = new Set();
+    rs.forEach(([x]) => { if (rs.filter(([y]) => y.it === x.it).length >= 2) its.add(x.it); });
+    its.forEach(it => hints.push(`${t} は ${it} を2回読むが，その間に ${other(t)} がコミットした書き換えはない`));
+  });
+  return `同じ項目への操作の並びが，3つの「起きる並び」のどれにも当てはまらない．${hints.join("．")}${hints.length ? "．" : ""}「次へ」で確かめられる`;
+}
+
+/* ---------- 型V（1つのトランザクションを2つ並べる） ---------- */
+function vMsg() {
+  const sc = S.sc, k = S.pos - 1;
+  return sc.cols.map((col, c) => {
+    if (k >= col.length) return `(${c + 1})：終わり`;
+    const o = col[k], r = twoPL(col), ph = r.phase[k];
+    return `(${c + 1}) 番号 ${num(k)}：${opText(o)} ${ph ? chip(ph === "g" ? "c-g" : "c-s", ph === "g" ? "成長相" : "縮退相") : ""}${r.res.T1[0].viol.includes(k) ? " " + chip("c-anom", "アンロックのあとのロック → 違反") : ""}`;
+  }).join("<br>");
+}
+function renderV() {
+  const sc = S.sc, ask = S.q.phase === "ask", pos = S.pos, n = nRows();
+  const R2 = sc.cols.map(col => twoPL(col));
+  ["vals", "lockc", "view"].forEach(id => { $(id).style.display = "none"; });
+  $("schedTitle").innerHTML = `トランザクション (1)(2)<span class="note">別々に判定する</span>`;
+  let h = `<tr><th>番号</th><th>(1)</th><th>(2)</th></tr>`;
+  for (let k = 0; k < n; k++) {
+    const done = !ask && k < pos;
+    h += `<tr class="${ask ? "" : [done ? "" : "fut", k === pos - 1 ? "cur" : ""].join(" ")}"><td class="no">${num(k)}</td>` + sc.cols.map((col, c) => {
+      if (k >= col.length) return `<td class="op"></td>`;
+      const ph = done ? " ph-" + R2[c].phase[k] : "";
+      const v = done && R2[c].res.T1[0].viol.includes(k) ? " " + chip("c-anom", "違反") : "";
+      return `<td class="op${ph}">${opText(col[k])}${v}</td>`;
+    }).join("") + `</tr>`;
+  }
+  $("sched").innerHTML = h;
+  $("legend").innerHTML = ask ? "lock(A) で A にロックをかけ，unlock(A) で外す" : `${chip("c-g", "成長相")}最後のロックまで　${chip("c-s", "縮退相")}最初のアンロックから．read・write の位置は関係ない`;
+  // 答え欄
+  const box = $("quiz"), a = S.q.ans, g = S.q.g, done = !ask;
+  box.style.display = "";
+  let q = `<h2>型V：2相ロックに従うか</h2><div class="hint" style="margin-top:0">従わないなら，違反している操作（アンロックのあとのロック）の番号も選ぶ</div>`;
+  sc.cols.forEach((col, c) => {
+    const ac = a.cols[c];
+    q += `<div class="form">(${c + 1})：${["○", "×"].map(v => `<button class="small${ac.f === v ? " on" : ""}" data-vf="${c}" data-v="${v}"${done ? " disabled" : ""}>${v === "○" ? "○ 従う" : "× 従わない"}</button>`).join("")}` +
+         `　違反の番号 <select data-vn="${c}"${done ? " disabled" : ""}>${opt("", ac.n ?? "", "—")}${col.map((_, k) => opt(String(k + 1), ac.n ?? "")).join("")}</select>` +
+         (done ? ` ${mark(g[c].ok)}` : "") + `</div>`;
+  });
+  if (done) {
+    q += `<div class="res">` + g.map((x, c) => {
+      const r = x.r, col = sc.cols[c];
+      return `(${c + 1}) 答え：<b>${r.follows ? "○ 従う" : `× 従わない（${r.viol.map(num).join("・")}）`}</b>．最初のアンロックは番号 ${num(r.firstUnlock)} の ${opText(col[r.firstUnlock])}．` +
+        (r.follows ? `そのあとにロックがない．成長相は番号 1〜${num(r.lastLock)}` : `そのあとに番号 ${r.viol.map(k => `${num(k)} の ${opText(col[k])}`).join("・")} がある`);
+    }).join("<br>") + `<br>「次へ」で1行ずつ確かめる</div><div class="btns"><button id="bAgain">別の問題 ▶</button></div>`;
+  } else q += `<div class="btns"><button class="pri" id="bCheck">答え合わせ</button></div>`;
+  box.innerHTML = q;
+  box.querySelectorAll("[data-vf]").forEach(b => b.onclick = () => { a.cols[b.dataset.vf].f = b.dataset.v; render(); });
+  box.querySelectorAll("[data-vn]").forEach(s => s.onchange = () => { a.cols[s.dataset.vn].n = s.value; });
+  if ($("bCheck")) $("bCheck").onclick = check;
+  if ($("bAgain")) $("bAgain").onclick = () => load(S.key);
+}
+
+/* ================= 起動 ================= */
+const params = new URLSearchParams(location.search);
+if (params.get("embed") === "1") document.body.classList.add("embed");
+const KEYS = [...Object.keys(PRESETS), ...Object.keys(RANDOM)];
+const start = KEYS.includes(params.get("s")) ? params.get("s") : "ex1";
+$("sel").value = start;
+$("sel").onchange = e => load(e.target.value);
+$("bNew").onclick = () => load(S.key);
+$("bReset").onclick = () => {
+  if (S.q && S.q.phase === "done") { const q = S.q; S = initState(S.key, S.sc); S.q = q; }   // 答え合わせのあとは，答えを残して再生だけ最初から
+  else S = initState(S.key, S.sc);
+  hist = []; render();
+};
+$("bBack").onclick = back;
+$("bNext").onclick = next;
+$("bEnd").onclick = toEnd;
+document.addEventListener("keydown", e => {
+  if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
+  if (e.key === "ArrowRight") { e.preventDefault(); if (!$("bNext").disabled) next(); }
+  if (e.key === "ArrowLeft") { e.preventDefault(); back(); }
+});
+load(start);
+</script>
+</body>
+</html>
